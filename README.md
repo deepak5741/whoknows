@@ -1,4 +1,15 @@
-# Who Knows
+<p align="center">
+  <img src="docs/logo.png" alt="Who Knows logo" width="140" style="border-radius: 24px">
+</p>
+
+<h1 align="center">Who Knows</h1>
+
+<p align="center">
+  <img alt="Platform" src="https://img.shields.io/badge/platform-macOS%2014.2%2B-black">
+  <img alt="Swift" src="https://img.shields.io/badge/Swift-5.9-orange">
+  <img alt="Whisper" src="https://img.shields.io/badge/transcription-whisper.cpp-blue">
+  <img alt="License" src="https://img.shields.io/badge/license-proprietary-lightgrey">
+</p>
 
 A native macOS menu-bar co-pilot for live calls. It listens to **you** and the **other person** on separate audio streams, transcribes both on-device with Whisper, and on demand (⌘K) asks Gemini what you should say next. Answers appear in a floating overlay that is excluded from screen sharing.
 
