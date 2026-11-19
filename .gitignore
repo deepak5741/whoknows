@@ -1,0 +1,25 @@
+# Swift Package Manager build output
+.build/
+.swiftpm/
+Package.resolved
+DerivedData/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Whisper models (too large for git; fetch with scripts/download-models.sh)
+Resources/models/*.bin
+
+# Local secrets / config
+.env
+.ghostteach_config.json
+*.local.json
+
+# Editors
+.vscode/
+.idea/
+*.swp
