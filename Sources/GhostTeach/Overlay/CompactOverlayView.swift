@@ -1,0 +1,431 @@
+import SwiftUI
+import AppKit
+
+// ═════════════════════════════════════════════
+// Compact layout — small floating control bar with a
+// frosted glass answer panel that drops down beneath it.
+// "Hide" folds the panel away and leaves only the bar.
+// ═════════════════════════════════════════════
+
+private let bubbleBlue = Color(hex: 0x2563EB)
+
+/// Frosted dark/light glass used by the bar and the panel
+struct GlassBackground<S: Shape>: View {
+    @Environment(\.wk) private var t
+    let shape: S
+    var transparency: Double
+    var solid: Bool
+
+    var body: some View {
+        let tint = t.isDark ? Color(hex: 0x16171A) : Color.white
+        let base = t.isDark ? 0.62 : 0.78
+        let opacity = solid ? 1.0 : min(1.0, base + (1 - base) * (1 - transparency / 50.0))
+        ZStack {
+            if !solid { VisualEffectBlur(material: t.isDark ? .hudWindow : .popover) }
+            tint.opacity(max(0.35, opacity))
+        }
+        .clipShape(shape)
+        .overlay(shape.stroke(t.isDark ? Color.white.opacity(0.12) : Color.black.opacity(0.10), lineWidth: 1))
+    }
+}
+
+@available(macOS 14.2, *)
+struct CompactOverlay: View {
+    @ObservedObject var vm: OverlayViewModel
+    @Environment(\.wk) private var t
+
+    var body: some View {
+        VStack(spacing: 8) {
+            ControlBar(vm: vm)
+            if !vm.isCollapsed {
+                GlassAnswerPanel(vm: vm)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .padding(.horizontal, vm.isCollapsed ? 0 : 1)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+}
+
+// ── Control bar ──────────────────────────────
+
+@available(macOS 14.2, *)
+struct ControlBar: View {
+    @ObservedObject var vm: OverlayViewModel
+    @Environment(\.wk) private var t
+
+    var body: some View {
+        HStack(spacing: 6) {
+            WhoKnowsLogoView(size: 26)
+                .clipShape(Circle())
+                .help("Who Knows")
+
+            if vm.isRecording {
+                HStack(spacing: 5) {
+                    Circle().fill(Color(hex: 0xEF4444)).frame(width: 6, height: 6)
+                    Text(vm.formattedDuration)
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .foregroundColor(t.text2)
+                }
+                .padding(.horizontal, 6)
+            }
+
+            Button { vm.toggleCollapsed() } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: vm.isCollapsed ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 9.5, weight: .bold))
+                    Text(vm.isCollapsed ? "Show" : "Hide").font(.system(size: 12, weight: .medium))
+                }
+                .foregroundColor(t.text)
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .background(Capsule().fill(t.isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.06)))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help(vm.isCollapsed ? "Show answers" : "Hide answers")
+
+            Button { vm.toggleRecording() } label: {
+                Group {
+                    if vm.isRecording {
+                        RoundedRectangle(cornerRadius: 2.5).fill(t.text).frame(width: 10, height: 10)
+                    } else {
+                        Image(systemName: "mic.fill").font(.system(size: 11, weight: .semibold)).foregroundColor(t.text)
+                    }
+                }
+                .frame(width: 28, height: 26)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(t.isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.06)))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(vm.isRecording ? "Stop listening (⌘↵)" : "Start listening (⌘↵)")
+            .accessibilityLabel(vm.isRecording ? "Stop listening" : "Start listening")
+        }
+        .padding(.horizontal, 6)
+        .frame(height: 38)
+        .background(GlassBackground(shape: Capsule(), transparency: vm.transparencyPercent, solid: vm.isFocusMode))
+        .fixedSize()
+        .padding(.top, 5)
+    }
+}
+
+// ── Answer panel ─────────────────────────────
+
+@available(macOS 14.2, *)
+struct GlassAnswerPanel: View {
+    @ObservedObject var vm: OverlayViewModel
+    @Environment(\.wk) private var t
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            panelHeader
+            if let msg = vm.statusMessage {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle").foregroundColor(t.warn)
+                    Text(msg).foregroundColor(t.text2).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button { vm.statusMessage = nil } label: { Image(systemName: "xmark").foregroundColor(t.text3) }
+                        .buttonStyle(.plain)
+                }
+                .font(.system(size: 11.5))
+                .padding(.horizontal, 14).padding(.bottom, 8)
+            }
+            conversation
+            QuickActions(vm: vm)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+            CompactInput(vm: vm)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 10)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(GlassBackground(shape: RoundedRectangle(cornerRadius: 16, style: .continuous),
+                                    transparency: vm.transparencyPercent, solid: vm.isFocusMode))
+    }
+
+    private var panelHeader: some View {
+        HStack(spacing: 8) {
+            if vm.isRecording {
+                LevelMeter(label: "You", level: vm.micLevel, muted: vm.isMuted)
+                LevelMeter(label: "Them", level: vm.systemAudioLevel, muted: vm.isOthersMuted)
+            } else {
+                Text("Not listening").font(.system(size: 11)).foregroundColor(t.text3)
+            }
+            Spacer(minLength: 4)
+            if vm.qaHistory.count > 1 {
+                Text("\(vm.selectedIndex + 1)/\(vm.qaHistory.count)")
+                    .font(.system(size: 11, design: .monospaced)).foregroundColor(t.text3)
+                smallIcon("chevron.left", "Previous question (⌘[)") { vm.selectPrevious() }
+                    .keyboardShortcut("[", modifiers: .command)
+                    .disabled(vm.selectedIndex == 0)
+                smallIcon("chevron.right", "Next question (⌘])") { vm.selectNext() }
+                    .keyboardShortcut("]", modifiers: .command)
+                    .disabled(vm.isOnLatest)
+            }
+            smallIcon(vm.isDarkTheme ? "sun.max" : "moon", "Switch theme") { vm.toggleTheme() }
+            smallIcon("arrow.up.left.and.arrow.down.right", "Full layout") { vm.setCompactStyle(false) }
+            smallIcon("gearshape", "Settings") { vm.openSettings() }
+            smallIcon("xmark", "Hide overlay (⌘\\)") { vm.close() }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 9)
+        .padding(.bottom, 6)
+    }
+
+    private func smallIcon(_ name: String, _ help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: name)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(t.text3)
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+
+    @ViewBuilder private var conversation: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 12) {
+                if let e = vm.selectedEntry {
+                    // Question bubble (right)
+                    HStack {
+                        Spacer(minLength: 60)
+                        Text(e.question)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(bubbleBlue))
+                            .textSelection(.enabled)
+                    }
+                    // Answer (left, plain text)
+                    if e.isLoading {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("Thinking…").font(.system(size: 13)).foregroundColor(t.text2)
+                        }
+                    } else if let a = e.answer {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("\u{201C}\(a.sayThis)\u{201D}")
+                                .font(.system(size: 15, weight: .regular))
+                                .foregroundColor(t.text)
+                                .lineSpacing(3)
+                                .fixedSize(horizontal: false, vertical: true)
+                            ForEach(Array(a.keyPoints.enumerated()), id: \.offset) { _, p in
+                                let parts = splitKeyPoint(p)
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    Circle().fill(t.text3).frame(width: 4, height: 4).offset(y: -2)
+                                    (parts.label.map { Text($0 + ". ").fontWeight(.semibold).foregroundColor(t.text) } ?? Text(""))
+                                        + Text(parts.text).foregroundColor(t.text2)
+                                }
+                                .font(.system(size: 13))
+                                .fixedSize(horizontal: false, vertical: true)
+                            }
+                            if !a.likelyFollowUp.isEmpty {
+                                (Text("Likely next: ").foregroundColor(t.text3) + Text(a.likelyFollowUp).foregroundColor(t.text2))
+                                    .font(.system(size: 12))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .textSelection(.enabled)
+                    }
+                } else {
+                    emptyHint
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxHeight: .infinity)
+    }
+
+    @ViewBuilder private var emptyHint: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(vm.isRecording ? "Listening to the call" : "Ready when your call starts")
+                .font(.system(size: 15, weight: .semibold)).foregroundColor(t.text)
+            Text(vm.isRecording
+                 ? "When someone asks you something, press ⌘K or tap Assist."
+                 : "Press ⌘↵ or the mic in the bar to start listening.")
+                .font(.system(size: 13)).foregroundColor(t.text2)
+            if let line = vm.lastLine {
+                (Text(line.speaker == "Me" ? "You: " : "Them: ").fontWeight(.semibold).foregroundColor(t.text3)
+                 + Text(line.text).foregroundColor(t.text2))
+                    .font(.system(size: 12)).lineLimit(2).padding(.top, 4)
+            }
+        }
+        .padding(.top, 6)
+    }
+}
+
+// ── Quick actions (inline, like text links) ──
+
+@available(macOS 14.2, *)
+struct QuickActions: View {
+    @ObservedObject var vm: OverlayViewModel
+    @Environment(\.wk) private var t
+
+    var body: some View {
+        let busy = vm.selectedEntry?.isLoading ?? false
+        let hasAnswer = vm.selectedEntry?.answer != nil
+        ViewThatFits(in: .horizontal) {
+            row(full: true, busy: busy, hasAnswer: hasAnswer)
+            row(full: false, busy: busy, hasAnswer: hasAnswer)
+        }
+    }
+
+    private func row(full: Bool, busy: Bool, hasAnswer: Bool) -> some View {
+        HStack(spacing: 6) {
+            action("sparkles", "Assist", help: "What should I say? (⌘K)") { vm.requestWhatShouldISay() }
+            dot
+            action("text.bubble", "Follow-up", help: "Prep the likely follow-up") { vm.prepFollowUp() }
+                .disabled(!hasAnswer || busy)
+            dot
+            action("arrow.down.right.and.arrow.up.left", "Shorter", help: "Shorter (⌘1)") { vm.refine("shorter") }
+                .keyboardShortcut("1", modifiers: .command)
+                .disabled(!hasAnswer || busy)
+            if full {
+                dot
+                action("lightbulb", "Example", help: "With an example (⌘2)") { vm.refine("example") }
+                    .keyboardShortcut("2", modifiers: .command)
+                    .disabled(!hasAnswer || busy)
+                dot
+                action("chevron.left.forwardslash.chevron.right", "Code", help: "Show code (⌘4)") { vm.refine("code") }
+                    .keyboardShortcut("4", modifiers: .command)
+                    .disabled(!hasAnswer || busy)
+            }
+            dot
+            action("arrow.triangle.2.circlepath", "Recap", help: "Recap the call so far") { vm.recap() }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var dot: some View {
+        Circle().fill(t.text3.opacity(0.6)).frame(width: 3, height: 3)
+    }
+
+    private func action(_ icon: String, _ label: String, help: String, run: @escaping () -> Void) -> some View {
+        ActionLink(icon: icon, label: label, run: run).help(help)
+    }
+}
+
+struct ActionLink: View {
+    @Environment(\.wk) private var t
+    @Environment(\.isEnabled) private var enabled
+    let icon: String
+    let label: String
+    let run: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: run) {
+            HStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 11, weight: .medium))
+                Text(label).font(.system(size: 12.5, weight: .medium))
+            }
+            .foregroundColor(hover ? t.text : t.text2)
+            .padding(.horizontal, 4)
+            .frame(height: 24)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0.4)
+        .onHover { hover = $0 }
+        .fixedSize()
+    }
+}
+
+// ── Input ────────────────────────────────────
+
+@available(macOS 14.2, *)
+struct CompactInput: View {
+    @ObservedObject var vm: OverlayViewModel
+    @Environment(\.wk) private var t
+    @FocusState private var focused: Bool
+    private let subjects = ["General", "Coding", "System design", "Behavioral"]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                TextField("Ask about the conversation, or", text: $vm.userInputText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .foregroundColor(t.text)
+                    .focused($focused)
+                    .onSubmit { vm.submitCustomQuery() }
+                    .accessibilityLabel("Ask Who Knows")
+                if vm.userInputText.isEmpty {
+                    keycap("⌘"); keycap("K")
+                    Text("for Assist").font(.system(size: 12)).foregroundColor(t.text3).fixedSize()
+                }
+            }
+            HStack(spacing: 6) {
+                Menu {
+                    ForEach(subjects, id: \.self) { s in
+                        Button(s) { vm.subject = s }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "sparkle").font(.system(size: 10))
+                        Text(vm.subject).font(.system(size: 11.5, weight: .medium))
+                    }
+                    .foregroundColor(t.text2)
+                    .padding(.horizontal, 9)
+                    .frame(height: 24)
+                    .overlay(Capsule().stroke(t.isDark ? Color.white.opacity(0.16) : Color.black.opacity(0.12), lineWidth: 1))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Interview type")
+
+                Menu {
+                    Button("Copy answer") { vm.copySelectedAnswer() }.disabled(vm.selectedEntry?.answer == nil)
+                    Button("Regenerate") { vm.regenerate() }.disabled(vm.selectedEntry == nil)
+                    Button("Export notes") { vm.exportTranscript() }
+                    Divider()
+                    Button("Settings…") { vm.openSettings() }
+                } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 12, weight: .semibold)).foregroundColor(t.text3)
+                        .frame(width: 24, height: 24)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("More")
+
+                Spacer()
+
+                Button { vm.submitCustomQuery() } label: {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(.white)
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(bubbleBlue))
+                }
+                .buttonStyle(.plain)
+                .help(vm.userInputText.isEmpty ? "What should I say? (⌘K)" : "Send")
+                .accessibilityLabel("Send")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .fill(t.isDark ? Color.white.opacity(0.04) : Color.black.opacity(0.03)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .stroke(focused ? bubbleBlue.opacity(0.7) : (t.isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.12)), lineWidth: 1))
+        .onChange(of: vm.isFocusMode) { _, on in if on { focused = true } }
+    }
+
+    private func keycap(_ s: String) -> some View {
+        Text(s)
+            .font(.system(size: 10.5, weight: .medium))
+            .foregroundColor(t.text2)
+            .frame(minWidth: 18, minHeight: 18)
+            .background(RoundedRectangle(cornerRadius: 4).stroke(t.isDark ? Color.white.opacity(0.2) : Color.black.opacity(0.15), lineWidth: 1))
+    }
+}

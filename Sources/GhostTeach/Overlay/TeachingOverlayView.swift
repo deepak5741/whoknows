@@ -255,7 +255,9 @@ public struct TeachingOverlayView: View {
     public var body: some View {
         let theme = viewModel.isDarkTheme ? WKTheme.dark : WKTheme.light
         Group {
-            if viewModel.isCollapsed {
+            if viewModel.isCompactStyle {
+                CompactOverlay(vm: viewModel)
+            } else if viewModel.isCollapsed {
                 CollapsedPill(vm: viewModel)
             } else {
                 MainPanel(vm: viewModel)
@@ -350,6 +352,7 @@ struct HeaderBar: View {
                 vm.showHistory = false
                 vm.showSettings.toggle()
             }
+            IconButton(systemName: "arrow.down.right.and.arrow.up.left", help: "Compact layout") { vm.setCompactStyle(true) }
             IconButton(systemName: "minus", help: "Collapse to pill") { vm.toggleCollapsed() }
             IconButton(systemName: "xmark", help: "Hide overlay (⌘\\)") { vm.close() }
         }
@@ -1027,6 +1030,10 @@ struct SettingsScreen: View {
 
     private var appearance: some View {
         card("Appearance") {
+            Segmented(options: ["Compact", "Full"], selection: Binding(
+                get: { vm.isCompactStyle ? "Compact" : "Full" },
+                set: { vm.setCompactStyle($0 == "Compact") }
+            ))
             Segmented(options: ["Dark", "Light"], selection: Binding(
                 get: { vm.isDarkTheme ? "Dark" : "Light" },
                 set: { vm.isDarkTheme = ($0 == "Dark") }

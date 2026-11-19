@@ -91,12 +91,17 @@ public class OverlayViewModel: ObservableObject {
         }
     }
     @Published public var apiKeyDraft: String = ""
+    /// Compact = small control bar + drop-down glass panel; Full = card layout with sidebar
+    @Published public var isCompactStyle: Bool = true {
+        didSet { UserDefaults.standard.set(isCompactStyle, forKey: "wk.compactStyle") }
+    }
 
     // ── Window callbacks (set by OverlayWindowController) ──
     public var onFocusWindow: (() -> Void)?
     public var onToggleGhostMode: ((Bool) -> Void)?
     public var onCollapseChanged: ((Bool) -> Void)?
     public var onClose: (() -> Void)?
+    public var onStyleChanged: ((Bool) -> Void)?
 
     // ── Engines ──
     public let micEngine = MicStreamCaptureEngine()
@@ -113,6 +118,7 @@ public class OverlayViewModel: ObservableObject {
         autoAnswer = d.bool(forKey: "wk.autoAnswer")
         if let len = d.string(forKey: "wk.answerLength") { answerLength = len }
         if let sub = d.string(forKey: "wk.subject") { subject = sub }
+        if d.object(forKey: "wk.compactStyle") != nil { isCompactStyle = d.bool(forKey: "wk.compactStyle") }
         teachingBrain.answerLength = answerLength
         teachingBrain.currentSubject = subject
         apiKeyDraft = teachingBrain.geminiAPIKey
@@ -239,6 +245,11 @@ public class OverlayViewModel: ObservableObject {
                 qaHistory[i].isLoading = false
             }
         }
+    }
+
+    /// Summarise the call so far
+    public func recap() {
+        ask("Recap the conversation so far: what has been asked, what I answered, and what I should say next.")
     }
 
     public func regenerate() { refine(selectedEntry?.refinement ?? "standard") }
@@ -422,6 +433,21 @@ public class OverlayViewModel: ObservableObject {
 
     public func toggleTheme() {
         withAnimation(.easeInOut(duration: 0.2)) { isDarkTheme.toggle() }
+    }
+
+    public func setCompactStyle(_ compact: Bool) {
+        guard compact != isCompactStyle else { return }
+        if compact { showSettings = false; showHistory = false }
+        isCompactStyle = compact
+        onStyleChanged?(compact)
+    }
+
+    /// Open settings (settings live in the full layout)
+    public func openSettings() {
+        setCompactStyle(false)
+        if isCollapsed { toggleCollapsed() }
+        showHistory = false
+        showSettings = true
     }
 
     public func close() { onClose?() }

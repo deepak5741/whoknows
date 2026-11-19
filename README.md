@@ -17,6 +17,17 @@ A native macOS menu-bar co-pilot for live calls. It listens to **you** and the *
 
 ---
 
+## Screenshots
+
+| Compact (dark) | Compact (light) |
+|---|---|
+| ![Compact dark](docs/screenshots/compact-dark.png) | ![Compact light](docs/screenshots/compact-light.png) |
+
+"Hide" folds the panel into a small control bar: ![Hidden](docs/screenshots/compact-hidden.png)
+
+Switch between the **Compact** layout and the **Full** card layout from the header or Settings → Appearance.
+Run with `WK_SNAPSHOT=/tmp/wk` to re-render these screenshots.
+
 ## Features
 
 - **Dual audio pipelines**

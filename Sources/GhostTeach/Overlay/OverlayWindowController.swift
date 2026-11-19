@@ -22,14 +22,24 @@ class OverlayWindowController {
     private var isVisible = true
     private let viewModel = OverlayViewModel()
 
-    private let defaultSize = NSSize(width: 440, height: 640)
-    private let minSize = NSSize(width: 380, height: 480)
-    private let pillSize = NSSize(width: 440, height: 52)
+    // Full layout sizes
+    private let fullDefault = NSSize(width: 440, height: 640)
+    private let fullMin = NSSize(width: 380, height: 480)
+    private let fullPill = NSSize(width: 440, height: 52)
+    // Compact layout sizes (control bar + drop-down panel)
+    private let compactDefault = NSSize(width: 520, height: 470)
+    private let compactMin = NSSize(width: 440, height: 300)
+    private let compactPill = NSSize(width: 520, height: 50)
+
+    private var defaultSize: NSSize { viewModel.isCompactStyle ? compactDefault : fullDefault }
+    private var minSize: NSSize { viewModel.isCompactStyle ? compactMin : fullMin }
+    private var pillSize: NSSize { viewModel.isCompactStyle ? compactPill : fullPill }
+    private var frameKey: String { viewModel.isCompactStyle ? "wk.windowFrame.compact" : "wk.windowFrame" }
     private var expandedFrame: NSRect?
 
     func createOverlay() {
         let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let saved = UserDefaults.standard.string(forKey: "wk.windowFrame").map(NSRectFromString)
+        let saved = UserDefaults.standard.string(forKey: frameKey).map(NSRectFromString)
         let initial: NSRect
         if let saved, saved.width >= minSize.width, saved.height >= minSize.height, screenFrame.intersects(saved) {
             initial = saved
@@ -53,6 +63,10 @@ class OverlayWindowController {
 
         // Excluded from screen sharing / screenshots while Ghost Mode is on
         panel.sharingType = .none
+        // Dev only: WK_CAPTURABLE=1 lets screenshots see the window for UI checks
+        if ProcessInfo.processInfo.environment["WK_CAPTURABLE"] == "1" {
+            panel.sharingType = .readOnly
+        }
 
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
@@ -69,6 +83,7 @@ class OverlayWindowController {
         viewModel.onToggleGhostMode = { [weak self] enabled in self?.setGhostMode(enabled) }
         viewModel.onFocusWindow = { [weak self] in self?.focusWindow() }
         viewModel.onClose = { [weak self] in self?.hideOverlay() }
+        viewModel.onStyleChanged = { [weak self] _ in self?.applyStyle() }
 
         let hostingView = NSHostingView(rootView: TeachingOverlayView(viewModel: viewModel))
         hostingView.wantsLayer = true
@@ -83,11 +98,56 @@ class OverlayWindowController {
         }
 
         panel.orderFrontRegardless()
+        if let path = ProcessInfo.processInfo.environment["WK_SNAPSHOT"] { snapshot(to: path) }
+    }
+
+    /// Dev only: WK_SNAPSHOT=/path/prefix renders sample states to PNGs for UI review
+    private func snapshot(to prefix: String) {
+        let sample = AnswerModel(
+            sayThis: "A discounted cash flow model values a company by projecting future free cash flows and discounting them to today using the WACC.",
+            keyPoints: ["Cash flows. Forecast free cash flow for 5 to 10 years.",
+                        "Discount. Use WACC to bring each year back to present value.",
+                        "Terminal value. Capture everything after the forecast window."],
+            likelyFollowUp: "How would you pick the terminal growth rate?")
+        viewModel.qaHistory = [QAEntry(question: "Can you walk me through a DCF?", sessionTime: "04:12", answer: sample, isLoading: false)]
+        viewModel.selectedIndex = 0
+        let shots: [(String, () -> Void)] = [
+            ("compact", {}),
+            ("compact-light", { self.viewModel.isDarkTheme = false }),
+            ("compact-hidden", { self.viewModel.isDarkTheme = true; self.viewModel.toggleCollapsed() }),
+        ]
+        func run(_ i: Int) {
+            guard i < shots.count else { NSApp.terminate(nil); return }
+            shots[i].1()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                guard let view = self.panel.contentView,
+                      let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+                view.cacheDisplay(in: view.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(prefix)-\(shots[i].0).png"))
+                run(i + 1)
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { run(0) }
     }
 
     private func saveFrame() {
         guard !viewModel.isCollapsed else { return }
-        UserDefaults.standard.set(NSStringFromRect(panel.frame), forKey: "wk.windowFrame")
+        UserDefaults.standard.set(NSStringFromRect(panel.frame), forKey: frameKey)
+    }
+
+    /// Switch between compact and full layout, keeping the top edge in place
+    private func applyStyle() {
+        guard let panel else { return }
+        expandedFrame = nil
+        let f = panel.frame
+        let saved = UserDefaults.standard.string(forKey: frameKey).map(NSRectFromString)
+        var size = defaultSize
+        if let saved, saved.width >= minSize.width, saved.height >= minSize.height { size = saved.size }
+        if viewModel.isCollapsed { size = pillSize }
+        panel.minSize = viewModel.isCollapsed ? pillSize : minSize
+        let target = NSRect(x: f.midX - size.width / 2, y: f.maxY - size.height, width: size.width, height: size.height)
+        panel.setFrame(target, display: true, animate: true)
+        panel.invalidateShadow()
     }
 
     // MARK: - Collapse / expand
