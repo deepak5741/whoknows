@@ -1,0 +1,56 @@
+import Foundation
+import AVFoundation
+
+// ─────────────────────────────────────────────
+// Dev self-test:  WhoKnows --selftest <file.wav>
+// Plays a file through the real segmenter + whisper pipeline in real
+// time (with meeting-style background noise) and prints when partial
+// and final transcripts arrive relative to the end of speech.
+// ─────────────────────────────────────────────
+
+enum SelfTest {
+    static func run(path: String) -> Never {
+        guard let file = try? AVAudioFile(forReading: URL(fileURLWithPath: path)),
+              let buf = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
+              (try? file.read(into: buf)) != nil, let ch = buf.floatChannelData else {
+            print("selftest: cannot read \(path)"); exit(1)
+        }
+        let rate = file.processingFormat.sampleRate
+        let speech = Array(UnsafeBufferPointer(start: ch[0], count: Int(buf.frameLength)))
+        let lead = Int(1.5 * rate), tail = Int(2.5 * rate)
+        var signal = [Float](repeating: 0, count: lead) + speech + [Float](repeating: 0, count: tail)
+        for i in signal.indices { signal[i] += Float.random(in: -0.006...0.006) }  // comfort noise
+        let speechEnd = Double(lead + speech.count) / rate
+
+        let whisper = WhisperTranscriptionEngine()
+        let seg = SpeechSegmenter(label: "selftest", minThreshold: 0.004, silenceToFlush: 0.5)
+        seg.reset(sourceRate: rate)
+        var t0 = Date()
+        seg.onSegment = { s in
+            whisper.transcribe(samples: s.samples16k, speaker: "Others", utteranceID: s.utteranceID, isFinal: s.isFinal, timestamp: s.startedAt)
+        }
+        whisper.onResult = { r in
+            let t = Date().timeIntervalSince(t0) - speechEnd
+            print(String(format: "%@ %+.2fs after speech ended: %@", r.isFinal ? "FINAL  " : "partial", t, r.text))
+            if r.isFinal { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { exit(0) } }
+        }
+
+        // wait for whisper-server to warm up
+        Thread.sleep(forTimeInterval: 4)
+        t0 = Date()
+        DispatchQueue.global().async {
+            let chunk = 512
+            var i = 0
+            while i < signal.count {
+                seg.feed(Array(signal[i..<min(i + chunk, signal.count)]))
+                i += chunk
+                let due = t0.addingTimeInterval(Double(i) / rate)
+                let wait = due.timeIntervalSinceNow
+                if wait > 0 { Thread.sleep(forTimeInterval: wait) }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + speechEnd + 12) { print("selftest: timed out"); exit(2) }
+        RunLoop.main.run()
+        exit(0)
+    }
+}

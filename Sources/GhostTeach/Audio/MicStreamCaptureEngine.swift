@@ -12,18 +12,16 @@ public class MicStreamCaptureEngine: NSObject {
     private var audioEngine = AVAudioEngine()
     public private(set) var isCapturing = false
 
-    // VAD & Segment Accumulation
-    private var accumulatedSamples = [Float]()
-    private var silenceFramesCount = 0
-    private let silenceFramesThreshold = 18 // ~0.75s at 40ms buffers
-    private let speechEnergyThreshold: Float = 0.035
+    // VAD / segmentation (adaptive noise floor, live partials)
+    private let segmenter = SpeechSegmenter(label: "me", minThreshold: 0.012, silenceToFlush: 0.5)
 
     // Callbacks
     public var onMicLevel: ((Float) -> Void)?
-    public var onSpeechSegment: ((_ samples: [Float], _ timestamp: Date) -> Void)?
+    public var onSegment: ((SpeechSegmenter.Segment) -> Void)?
 
     public override init() {
         super.init()
+        segmenter.onSegment = { [weak self] seg in self?.onSegment?(seg) }
     }
 
     public func start() throws {
@@ -66,46 +64,10 @@ public class MicStreamCaptureEngine: NSObject {
                 self.onMicLevel?(normalizedLevel)
             }
 
-            // 2. Extract mono samples
-            var rawSamples = [Float](repeating: 0, count: frameCount)
-            for i in 0..<frameCount {
-                rawSamples[i] = channel[i]
-            }
-
-            // 3. Resample to 16kHz
-            let resampled = AudioResampler.resampleTo16k(input: rawSamples, inputSampleRate: sampleRate)
-
-            // 4. Voice Activity Detection & Segmentation
-            if rms > self.speechEnergyThreshold {
-                self.silenceFramesCount = 0
-                self.accumulatedSamples.append(contentsOf: resampled)
-            } else {
-                if !self.accumulatedSamples.isEmpty {
-                    self.silenceFramesCount += 1
-                    self.accumulatedSamples.append(contentsOf: resampled) // include trailing pad
-
-                    if self.silenceFramesCount >= self.silenceFramesThreshold {
-                        // Utterance complete! Flush to Whisper
-                        let segment = self.accumulatedSamples
-                        self.accumulatedSamples.removeAll()
-                        self.silenceFramesCount = 0
-
-                        if segment.count >= 12000 { // at least 0.75s of speech
-                            let timestamp = Date()
-                            self.onSpeechSegment?(segment, timestamp)
-                        }
-                    }
-                }
-            }
-
-            // 5. Force a flush during long monologues (~12 s) so text keeps flowing
-            if self.accumulatedSamples.count >= 16000 * 12 {
-                let segment = self.accumulatedSamples
-                self.accumulatedSamples.removeAll()
-                self.silenceFramesCount = 0
-                self.onSpeechSegment?(segment, Date())
-            }
+            // 2. Hand mono samples (source rate) to the segmenter
+            self.segmenter.feed(Array(UnsafeBufferPointer(start: channel, count: frameCount)))
         }
+        segmenter.reset(sourceRate: sampleRate)
 
         audioEngine.prepare()
         try audioEngine.start()
@@ -119,7 +81,7 @@ public class MicStreamCaptureEngine: NSObject {
 
         audioEngine.stop()
         audioEngine.inputNode.removeTap(onBus: 0)
-        accumulatedSamples.removeAll()
+        segmenter.flush()
         onMicLevel?(0.0)
         print("🛑 MicStreamCaptureEngine stopped.")
     }

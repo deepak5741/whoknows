@@ -11,11 +11,15 @@ public struct DialogueItem: Identifiable, Equatable {
     public var text: String
     public let timestamp: Date
     public let formattedTime: String
+    public var utteranceID: UUID?
+    public var isPartial: Bool = false
 
-    public init(speaker: String, text: String, timestamp: Date = Date()) {
+    public init(speaker: String, text: String, timestamp: Date = Date(), utteranceID: UUID? = nil, isPartial: Bool = false) {
         self.speaker = speaker
         self.text = text
         self.timestamp = timestamp
+        self.utteranceID = utteranceID
+        self.isPartial = isPartial
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm:ss"
         self.formattedTime = formatter.string(from: timestamp)
@@ -157,10 +161,11 @@ public class OverlayViewModel: ObservableObject {
                 self.micLevel = self.isMuted ? 0.0 : level
             }
         }
-        micEngine.onSpeechSegment = { [weak self] samples, timestamp in
+        micEngine.onSegment = { [weak self] seg in
             Task { @MainActor in
                 guard let self, !self.isMuted else { return }
-                self.whisperEngine.transcribeSegment(samples: samples, speaker: "Me", timestamp: timestamp)
+                self.whisperEngine.transcribe(samples: seg.samples16k, speaker: "Me", utteranceID: seg.utteranceID,
+                                              isFinal: seg.isFinal, timestamp: seg.startedAt)
             }
         }
 
@@ -170,37 +175,43 @@ public class OverlayViewModel: ObservableObject {
                 self.systemAudioLevel = self.isOthersMuted ? 0.0 : level
             }
         }
-        systemEngine.onSpeechSegment = { [weak self] samples, timestamp in
+        systemEngine.onSegment = { [weak self] seg in
             Task { @MainActor in
                 guard let self, !self.isOthersMuted else { return }
-                self.whisperEngine.transcribeSegment(samples: samples, speaker: "Others", timestamp: timestamp)
+                self.whisperEngine.transcribe(samples: seg.samples16k, speaker: "Others", utteranceID: seg.utteranceID,
+                                              isFinal: seg.isFinal, timestamp: seg.startedAt)
             }
         }
         systemEngine.onError = { [weak self] message in
             Task { @MainActor in self?.statusMessage = message }
         }
 
-        whisperEngine.onSegmentTranscribed = { [weak self] speaker, text, timestamp in
-            Task { @MainActor in
-                guard let self else { return }
-                let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !cleaned.isEmpty else { return }
+        whisperEngine.onResult = { [weak self] r in
+            Task { @MainActor in self?.applyTranscript(r) }
+        }
+    }
 
-                // Merge into the previous line if the same speaker continues within 4 s
-                if let last = self.dialogueList.last, last.speaker == speaker,
-                   timestamp.timeIntervalSince(last.timestamp) < 4 {
-                    self.dialogueList[self.dialogueList.count - 1].text += " " + cleaned
-                } else {
-                    self.dialogueList.append(DialogueItem(speaker: speaker, text: cleaned, timestamp: timestamp))
-                    if self.dialogueList.count > self.maxDialogueItems {
-                        self.dialogueList.removeFirst(self.dialogueList.count - self.maxDialogueItems)
-                    }
-                }
-
-                if self.autoAnswer, speaker == "Others", cleaned.contains("?") {
-                    self.requestWhatShouldISay()
-                }
+    /// Live partials update one line per utterance; the final result replaces it.
+    private func applyTranscript(_ r: WhisperTranscriptionEngine.Result) {
+        let text = r.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let i = dialogueList.lastIndex(where: { $0.utteranceID == r.utteranceID }) {
+            if text.isEmpty {
+                if r.isFinal { dialogueList.remove(at: i) }   // turned out to be noise
+                return
             }
+            dialogueList[i].text = text
+            dialogueList[i].isPartial = !r.isFinal
+        } else {
+            guard !text.isEmpty else { return }
+            dialogueList.append(DialogueItem(speaker: r.speaker, text: text, timestamp: r.timestamp,
+                                             utteranceID: r.utteranceID, isPartial: !r.isFinal))
+            if dialogueList.count > maxDialogueItems {
+                dialogueList.removeFirst(dialogueList.count - maxDialogueItems)
+            }
+        }
+
+        if r.isFinal, autoAnswer, r.speaker == "Others", text.contains("?") {
+            requestWhatShouldISay()
         }
     }
 

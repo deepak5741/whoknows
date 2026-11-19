@@ -800,7 +800,8 @@ struct TranscriptStrip: View {
                                 ForEach(vm.dialogueList) { item in
                                     HStack(alignment: .top, spacing: 8) {
                                         speakerTag(item.speaker)
-                                        Text(item.text).font(.system(size: 12.5)).foregroundColor(t.text)
+                                        Text(item.text).font(.system(size: 12.5))
+                                            .foregroundColor(item.isPartial ? t.text3 : t.text)
                                             .fixedSize(horizontal: false, vertical: true)
                                             .textSelection(.enabled)
                                     }

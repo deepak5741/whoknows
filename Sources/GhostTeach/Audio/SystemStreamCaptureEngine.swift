@@ -28,13 +28,11 @@ public class SystemStreamCaptureEngine {
     // Real stream format (filled from the tap at start)
     private var sourceSampleRate: Double = 48000
     private var isFloatFormat = true
+    private var tapChannels = 2
+    private var tapNonInterleaved = false
 
-    // VAD & segment accumulation
-    private var accumulatedSamples = [Float]()
-    private var silenceDuration: Double = 0
-    private let silenceToFlush: Double = 0.75      // seconds of quiet that ends an utterance
-    private let maxSegmentSeconds: Double = 12     // force a flush during long monologues
-    private let speechEnergyThreshold: Float = 0.008
+    // VAD / segmentation (adaptive noise floor, live partials)
+    private let segmenter = SpeechSegmenter(label: "others", minThreshold: 0.004, silenceToFlush: 0.5)
 
     // Device-change listeners
     private var listenersInstalled = false
@@ -57,10 +55,12 @@ public class SystemStreamCaptureEngine {
 
     // Callbacks
     public var onSystemAudioLevel: ((Float) -> Void)?
-    public var onSpeechSegment: ((_ samples: [Float], _ timestamp: Date) -> Void)?
+    public var onSegment: ((SpeechSegmenter.Segment) -> Void)?
     public var onError: ((_ message: String) -> Void)?
 
-    public init() {}
+    public init() {
+        segmenter.onSegment = { [weak self] seg in self?.onSegment?(seg) }
+    }
 
     // MARK: - Start
 
@@ -96,7 +96,11 @@ public class SystemStreamCaptureEngine {
         if AudioObjectGetPropertyData(tap, &fmtAddr, 0, nil, &asbdSize, &asbd) == noErr, asbd.mSampleRate > 0 {
             sourceSampleRate = asbd.mSampleRate
             isFloatFormat = (asbd.mFormatFlags & kAudioFormatFlagIsFloat) != 0
+            tapChannels = max(1, Int(asbd.mChannelsPerFrame))
+            tapNonInterleaved = (asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0
         } else {
+            tapChannels = 2
+            tapNonInterleaved = false
             sourceSampleRate = Self.nominalSampleRate(outputID) ?? 48000
             isFloatFormat = true
         }
@@ -152,8 +156,7 @@ public class SystemStreamCaptureEngine {
         ioProcID = pID
 
         // 6. Start
-        accumulatedSamples.removeAll()
-        silenceDuration = 0
+        segmenter.reset(sourceRate: sourceSampleRate)
         isCapturing = true
 
         let startErr = AudioDeviceStart(aggDev, pID)
@@ -172,13 +175,18 @@ public class SystemStreamCaptureEngine {
     private func processIncomingAudio(inputData: UnsafePointer<AudioBufferList>) {
         guard isCapturing, isFloatFormat else { return }
 
-        let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inputData))
-        guard buffers.count > 0 else { return }
+        let all = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inputData))
+        guard all.count > 0 else { return }
 
-        // Downmix to mono: interleaved (1 buffer, N ch) or non-interleaved (N buffers, 1 ch)
+        // The aggregate's input = [output device's own inputs (e.g. Bluetooth headset mic
+        // in call mode)] + [the tap]. The tap streams always come LAST, so only read those.
+        // Mixing in the headset-mic stream is what garbled "Others" during real calls.
+        let tapBufferCount = tapNonInterleaved ? min(tapChannels, all.count) : 1
+        let tapBuffers = Array(all.suffix(tapBufferCount))
+
         var mono: [Float]
-        if buffers.count == 1 {
-            let buf = buffers[0]
+        if tapBuffers.count == 1 {
+            let buf = tapBuffers[0]
             guard let data = buf.mData else { return }
             let channels = max(Int(buf.mNumberChannels), 1)
             let frames = Int(buf.mDataByteSize) / (MemoryLayout<Float>.size * channels)
@@ -192,11 +200,11 @@ public class SystemStreamCaptureEngine {
                 mono[i] = s * scale
             }
         } else {
-            let frames = buffers.map { Int($0.mDataByteSize) / MemoryLayout<Float>.size }.min() ?? 0
+            let frames = tapBuffers.map { Int($0.mDataByteSize) / MemoryLayout<Float>.size }.min() ?? 0
             guard frames > 0 else { return }
             mono = [Float](repeating: 0, count: frames)
             var used = 0
-            for buf in buffers {
+            for buf in tapBuffers {
                 guard let data = buf.mData else { continue }
                 let ptr = data.bindMemory(to: Float.self, capacity: frames)
                 for i in 0..<frames { mono[i] += ptr[i] }
@@ -216,34 +224,20 @@ public class SystemStreamCaptureEngine {
             self?.onSystemAudioLevel?(normalizedLevel)
         }
 
-        // Resample to 16 kHz from the real source rate
-        let resampled = AudioResampler.resampleTo16k(input: mono, inputSampleRate: sourceSampleRate)
-        let chunkSeconds = Double(mono.count) / sourceSampleRate
-
-        // VAD & segmentation
-        if rms > speechEnergyThreshold {
-            silenceDuration = 0
-            accumulatedSamples.append(contentsOf: resampled)
-        } else if !accumulatedSamples.isEmpty {
-            silenceDuration += chunkSeconds
-            accumulatedSamples.append(contentsOf: resampled)
-            if silenceDuration >= silenceToFlush {
-                flushSegment()
-            }
-        }
-
-        if Double(accumulatedSamples.count) / 16000.0 >= maxSegmentSeconds {
-            flushSegment()
-        }
+        segmenter.feed(mono)
+        if let dir = Self.dumpDir { Self.debugAppend(mono, rate: sourceSampleRate, dir: dir) }
     }
 
-    private func flushSegment() {
-        let segment = accumulatedSamples
-        accumulatedSamples.removeAll(keepingCapacity: true)
-        silenceDuration = 0
-        if segment.count >= 12000 { // ≥ 0.75 s
-            onSpeechSegment?(segment, Date())
+    // Dev only: WK_DUMP_AUDIO=/dir writes the raw "Others" stream to others-raw.f32 (+ rate in name)
+    private static let dumpDir = ProcessInfo.processInfo.environment["WK_DUMP_AUDIO"]
+    private static var dumpHandle: FileHandle?
+    private static func debugAppend(_ mono: [Float], rate: Double, dir: String) {
+        if dumpHandle == nil {
+            let path = "\(dir)/others-\(Int(rate)).f32"
+            FileManager.default.createFile(atPath: path, contents: nil)
+            dumpHandle = FileHandle(forWritingAtPath: path)
         }
+        mono.withUnsafeBufferPointer { dumpHandle?.write(Data(buffer: $0)) }
     }
 
     // MARK: - Stop
@@ -251,7 +245,7 @@ public class SystemStreamCaptureEngine {
     public func stop() {
         guard isCapturing || aggDeviceID != 0 || tapID != 0 else { return }
         isCapturing = false
-        if !accumulatedSamples.isEmpty { flushSegment() }
+        segmenter.flush()
         teardownCoreAudioObjects()
         removeListeners()
         DispatchQueue.main.async { [weak self] in self?.onSystemAudioLevel?(0.0) }
