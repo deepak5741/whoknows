@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>Who Knows</string>
+	<key>CFBundleName</key>
+	<string>Who Knows</string>
+	<key>CFBundleExecutable</key>
+	<string>WhoKnows</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.deepakrawat.WhoKnows</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.1</string>
+	<key>CFBundleVersion</key>
+	<string>2</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.2</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Who Knows uses the microphone to transcribe what you say during a call.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Who Knows captures system audio so it can transcribe the other people in your call.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Who Knows needs speech recognition access to transcribe live speech into text.</string>
+</dict>
+</plist>

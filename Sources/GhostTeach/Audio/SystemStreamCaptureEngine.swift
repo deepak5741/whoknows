@@ -8,6 +8,11 @@ import AVFoundation
 // Captures system audio from browser (Google Meet,
 // Teams, etc.) via Core Audio Process Tap.
 // Zero microphone audio exists in this pipeline.
+//
+// Reads the tap's real format (sample rate, channels,
+// interleaving) instead of assuming 48 kHz mono, and
+// restarts itself when the output device or its sample
+// rate changes (e.g. Bluetooth buds switching to call mode).
 // ─────────────────────────────────────────────
 
 @available(macOS 14.2, *)
@@ -17,180 +22,248 @@ public class SystemStreamCaptureEngine {
 
     private var tapID: AudioObjectID = 0
     private var aggDeviceID: AudioObjectID = 0
+    private var outputDeviceID: AudioObjectID = 0
     private var ioProcID: AudioDeviceIOProcID?
 
-    // VAD & Segment Accumulation
+    // Real stream format (filled from the tap at start)
+    private var sourceSampleRate: Double = 48000
+    private var isFloatFormat = true
+
+    // VAD & segment accumulation
     private var accumulatedSamples = [Float]()
-    private var silenceFramesCount = 0
-    private let silenceFramesThreshold = 18 // ~0.75s
-    private let speechEnergyThreshold: Float = 0.015
+    private var silenceDuration: Double = 0
+    private let silenceToFlush: Double = 0.75      // seconds of quiet that ends an utterance
+    private let maxSegmentSeconds: Double = 12     // force a flush during long monologues
+    private let speechEnergyThreshold: Float = 0.008
+
+    // Device-change listeners
+    private var listenersInstalled = false
+    private var listenerDeviceID: AudioObjectID = 0
+    private var restartWorkItem: DispatchWorkItem?
+    private let listenerQueue = DispatchQueue(label: "com.whoknows.systemaudio.listeners")
+    private var defaultOutputAddress = AudioObjectPropertyAddress(
+        mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain
+    )
+    private var sampleRateAddress = AudioObjectPropertyAddress(
+        mSelector: kAudioDevicePropertyNominalSampleRate,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain
+    )
+    private lazy var changeListener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+        self?.scheduleRestart()
+    }
 
     // Callbacks
     public var onSystemAudioLevel: ((Float) -> Void)?
     public var onSpeechSegment: ((_ samples: [Float], _ timestamp: Date) -> Void)?
+    public var onError: ((_ message: String) -> Void)?
 
     public init() {}
+
+    // MARK: - Start
 
     public func start() throws {
         guard !isCapturing else { return }
 
-        // 1. Get default output device UID (for master clock)
-        var defaultOutputDeviceID = AudioObjectID(0)
-        var defaultOutputAddress = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var size = UInt32(MemoryLayout<AudioObjectID>.size)
-        let defErr = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &defaultOutputAddress, 0, nil, &size, &defaultOutputDeviceID)
-        guard defErr == 0 else {
-            throw NSError(domain: "SystemStreamCapture", code: Int(defErr), userInfo: [NSLocalizedDescriptionKey: "Failed to get default output device"])
-        }
+        // 1. Default output device (used as the aggregate's clock)
+        let outputID = try Self.defaultOutputDevice()
+        outputDeviceID = outputID
+        let deviceUID = try Self.deviceUID(outputID)
 
-        var deviceUID: CFString = "" as CFString
-        var uidSize = UInt32(MemoryLayout<CFString>.size)
-        var uidAddress = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyDeviceUID,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        withUnsafeMutablePointer(to: &deviceUID) { ptr in
-            _ = AudioObjectGetPropertyData(defaultOutputDeviceID, &uidAddress, 0, nil, &uidSize, ptr)
-        }
-
-        // 2. Create Core Audio Process Tap (all system audio excluding our own app)
+        // 2. Process tap on all system audio, not muted
         let tapDesc = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
+        tapDesc.uuid = UUID()
+        tapDesc.muteBehavior = .unmuted
+        tapDesc.isPrivate = true
+
         var tap: AudioObjectID = 0
         let tapErr = AudioHardwareCreateProcessTap(tapDesc, &tap)
-        guard tapErr == 0 else {
-            throw NSError(domain: "SystemStreamCapture", code: Int(tapErr), userInfo: [NSLocalizedDescriptionKey: "Failed to create Core Audio Process Tap"])
+        guard tapErr == noErr else {
+            throw Self.error(Int(tapErr), "Could not tap system audio. Allow Who Knows in System Settings › Privacy & Security › Screen & System Audio Recording.")
         }
-        self.tapID = tap
+        tapID = tap
 
-        var tapUIDProp = AudioObjectPropertyAddress(
-            mSelector: kAudioTapPropertyUID,
+        // 3. Read the tap's actual stream format
+        var asbd = AudioStreamBasicDescription()
+        var asbdSize = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        var fmtAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioTapPropertyFormat,
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain
         )
-        var tapUID: CFString = "" as CFString
-        var tapSize = UInt32(MemoryLayout<CFString>.size)
-        withUnsafeMutablePointer(to: &tapUID) { ptr in
-            _ = AudioObjectGetPropertyData(tap, &tapUIDProp, 0, nil, &tapSize, ptr)
+        if AudioObjectGetPropertyData(tap, &fmtAddr, 0, nil, &asbdSize, &asbd) == noErr, asbd.mSampleRate > 0 {
+            sourceSampleRate = asbd.mSampleRate
+            isFloatFormat = (asbd.mFormatFlags & kAudioFormatFlagIsFloat) != 0
+        } else {
+            sourceSampleRate = Self.nominalSampleRate(outputID) ?? 48000
+            isFloatFormat = true
         }
+        print("🔊 System tap format: \(sourceSampleRate) Hz, \(asbd.mChannelsPerFrame) ch, float=\(isFloatFormat), nonInterleaved=\((asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0)")
 
-        // 3. Create Aggregate Device with output device as clock
+        // 4. Aggregate device: output device as clock + the tap as input
         let aggDesc: [String: Any] = [
             kAudioAggregateDeviceNameKey as String: "WhoKnowsSystemAudioTap",
             kAudioAggregateDeviceUIDKey as String: UUID().uuidString,
-            kAudioAggregateDeviceMainSubDeviceKey as String: deviceUID as String,
-            kAudioAggregateDeviceSubDeviceListKey as String: [deviceUID as String],
-            kAudioAggregateDeviceTapListKey as String: [tapUID as String],
+            kAudioAggregateDeviceMainSubDeviceKey as String: deviceUID,
+            kAudioAggregateDeviceIsPrivateKey as String: true,
+            kAudioAggregateDeviceIsStackedKey as String: false,
             kAudioAggregateDeviceTapAutoStartKey as String: true,
-            kAudioAggregateDeviceIsPrivateKey as String: true
+            kAudioAggregateDeviceSubDeviceListKey as String: [
+                [kAudioSubDeviceUIDKey as String: deviceUID]
+            ],
+            kAudioAggregateDeviceTapListKey as String: [
+                [
+                    kAudioSubTapDriftCompensationKey as String: true,
+                    kAudioSubTapUIDKey as String: tapDesc.uuid.uuidString
+                ]
+            ]
         ]
 
         var aggDev: AudioObjectID = 0
         let aggErr = AudioHardwareCreateAggregateDevice(aggDesc as CFDictionary, &aggDev)
-        guard aggErr == 0 else {
-            AudioHardwareDestroyProcessTap(tap)
-            throw NSError(domain: "SystemStreamCapture", code: Int(aggErr), userInfo: [NSLocalizedDescriptionKey: "Failed to create Aggregate Device"])
+        guard aggErr == noErr else {
+            teardownCoreAudioObjects()
+            throw Self.error(Int(aggErr), "Failed to create aggregate device")
         }
-        self.aggDeviceID = aggDev
+        aggDeviceID = aggDev
 
-        // 4. Install IOProc to ingest audio frames
-        let retainedSelf = Unmanaged.passUnretained(self).toOpaque()
+        // IO runs at the aggregate's clock — prefer that rate when it differs.
+        if let aggRate = Self.nominalSampleRate(aggDev), aggRate != sourceSampleRate {
+            print("🔊 Aggregate runs at \(aggRate) Hz (tap said \(sourceSampleRate) Hz) — using \(aggRate).")
+            sourceSampleRate = aggRate
+        }
+
+        // 5. IOProc to ingest audio frames
+        let clientData = Unmanaged.passUnretained(self).toOpaque()
         var proc: AudioDeviceIOProcID?
-        let procErr = AudioDeviceCreateIOProcID(aggDev, { (inDevice, inNow, inInputData, inInputTime, outOutputData, inOutputTime, inClientData) -> OSStatus in
-            guard let clientData = inClientData else { return noErr }
-            let engine = Unmanaged<SystemStreamCaptureEngine>.fromOpaque(clientData).takeUnretainedValue()
+        let procErr = AudioDeviceCreateIOProcID(aggDev, { _, _, inInputData, _, _, _, inClientData -> OSStatus in
+            guard let inClientData else { return noErr }
+            let engine = Unmanaged<SystemStreamCaptureEngine>.fromOpaque(inClientData).takeUnretainedValue()
             engine.processIncomingAudio(inputData: inInputData)
             return noErr
-        }, retainedSelf, &proc)
+        }, clientData, &proc)
 
-        guard procErr == 0, let pID = proc else {
-            AudioHardwareDestroyAggregateDevice(aggDev)
-            AudioHardwareDestroyProcessTap(tap)
-            throw NSError(domain: "SystemStreamCapture", code: Int(procErr), userInfo: [NSLocalizedDescriptionKey: "Failed to create IOProc"])
+        guard procErr == noErr, let pID = proc else {
+            teardownCoreAudioObjects()
+            throw Self.error(Int(procErr), "Failed to create IOProc")
         }
-        self.ioProcID = pID
+        ioProcID = pID
 
-        // 5. Start audio device
+        // 6. Start
+        accumulatedSamples.removeAll()
+        silenceDuration = 0
+        isCapturing = true
+
         let startErr = AudioDeviceStart(aggDev, pID)
-        guard startErr == 0 else {
-            AudioDeviceDestroyIOProcID(aggDev, pID)
-            AudioHardwareDestroyAggregateDevice(aggDev)
-            AudioHardwareDestroyProcessTap(tap)
-            throw NSError(domain: "SystemStreamCapture", code: Int(startErr), userInfo: [NSLocalizedDescriptionKey: "Failed to start AudioDevice"])
+        guard startErr == noErr else {
+            isCapturing = false
+            teardownCoreAudioObjects()
+            throw Self.error(Int(startErr), "Failed to start audio device")
         }
 
-        self.isCapturing = true
+        installListenersIfNeeded()
         print("🔊 SystemStreamCaptureEngine running (Core Audio Process Tap).")
     }
 
-    /// Process incoming system audio frames
+    // MARK: - Audio processing (real-time thread)
+
     private func processIncomingAudio(inputData: UnsafePointer<AudioBufferList>) {
-        guard isCapturing else { return }
+        guard isCapturing, isFloatFormat else { return }
 
-        let bufferList = inputData.pointee
-        guard bufferList.mNumberBuffers > 0 else { return }
-        let buffer = bufferList.mBuffers
-        guard let mData = buffer.mData else { return }
+        let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inputData))
+        guard buffers.count > 0 else { return }
 
-        let frameCount = Int(buffer.mDataByteSize) / MemoryLayout<Float>.size
-        guard frameCount > 0 else { return }
-
-        let floatPtr = mData.bindMemory(to: Float.self, capacity: frameCount)
-
-        // Calculate RMS
-        var sum: Float = 0.0
-        var rawSamples = [Float](repeating: 0, count: frameCount)
-        for i in 0..<frameCount {
-            let sample = floatPtr[i]
-            rawSamples[i] = sample
-            sum += sample * sample
-        }
-        let rms = sqrt(sum / Float(frameCount))
-        let normalizedLevel = min(max(rms * 5.0, 0.0), 1.0)
-
-        DispatchQueue.main.async {
-            self.onSystemAudioLevel?(normalizedLevel)
-        }
-
-        // Resample from 48kHz (system rate) to 16kHz
-        let resampled = AudioResampler.resampleTo16k(input: rawSamples, inputSampleRate: 48000.0)
-
-        // VAD & Speech Segment Accumulation
-        if rms > speechEnergyThreshold {
-            silenceFramesCount = 0
-            accumulatedSamples.append(contentsOf: resampled)
-        } else {
-            if !accumulatedSamples.isEmpty {
-                silenceFramesCount += 1
-                accumulatedSamples.append(contentsOf: resampled)
-
-                if silenceFramesCount >= silenceFramesThreshold {
-                    let segment = accumulatedSamples
-                    accumulatedSamples.removeAll()
-                    silenceFramesCount = 0
-
-                    if segment.count >= 12000 { // at least 0.75s of speech
-                        let timestamp = Date()
-                        onSpeechSegment?(segment, timestamp)
-                    }
-                }
+        // Downmix to mono: interleaved (1 buffer, N ch) or non-interleaved (N buffers, 1 ch)
+        var mono: [Float]
+        if buffers.count == 1 {
+            let buf = buffers[0]
+            guard let data = buf.mData else { return }
+            let channels = max(Int(buf.mNumberChannels), 1)
+            let frames = Int(buf.mDataByteSize) / (MemoryLayout<Float>.size * channels)
+            guard frames > 0 else { return }
+            let ptr = data.bindMemory(to: Float.self, capacity: frames * channels)
+            mono = [Float](repeating: 0, count: frames)
+            let scale = 1.0 / Float(channels)
+            for i in 0..<frames {
+                var s: Float = 0
+                for c in 0..<channels { s += ptr[i * channels + c] }
+                mono[i] = s * scale
             }
+        } else {
+            let frames = buffers.map { Int($0.mDataByteSize) / MemoryLayout<Float>.size }.min() ?? 0
+            guard frames > 0 else { return }
+            mono = [Float](repeating: 0, count: frames)
+            var used = 0
+            for buf in buffers {
+                guard let data = buf.mData else { continue }
+                let ptr = data.bindMemory(to: Float.self, capacity: frames)
+                for i in 0..<frames { mono[i] += ptr[i] }
+                used += 1
+            }
+            guard used > 0 else { return }
+            let scale = 1.0 / Float(used)
+            for i in 0..<frames { mono[i] *= scale }
+        }
+
+        // Level meter
+        var sum: Float = 0
+        for s in mono { sum += s * s }
+        let rms = sqrt(sum / Float(mono.count))
+        let normalizedLevel = min(max(rms * 5.0, 0.0), 1.0)
+        DispatchQueue.main.async { [weak self] in
+            self?.onSystemAudioLevel?(normalizedLevel)
+        }
+
+        // Resample to 16 kHz from the real source rate
+        let resampled = AudioResampler.resampleTo16k(input: mono, inputSampleRate: sourceSampleRate)
+        let chunkSeconds = Double(mono.count) / sourceSampleRate
+
+        // VAD & segmentation
+        if rms > speechEnergyThreshold {
+            silenceDuration = 0
+            accumulatedSamples.append(contentsOf: resampled)
+        } else if !accumulatedSamples.isEmpty {
+            silenceDuration += chunkSeconds
+            accumulatedSamples.append(contentsOf: resampled)
+            if silenceDuration >= silenceToFlush {
+                flushSegment()
+            }
+        }
+
+        if Double(accumulatedSamples.count) / 16000.0 >= maxSegmentSeconds {
+            flushSegment()
         }
     }
 
-    public func stop() {
-        guard isCapturing else { return }
-        isCapturing = false
+    private func flushSegment() {
+        let segment = accumulatedSamples
+        accumulatedSamples.removeAll(keepingCapacity: true)
+        silenceDuration = 0
+        if segment.count >= 12000 { // ≥ 0.75 s
+            onSpeechSegment?(segment, Date())
+        }
+    }
 
-        if let proc = ioProcID {
+    // MARK: - Stop
+
+    public func stop() {
+        guard isCapturing || aggDeviceID != 0 || tapID != 0 else { return }
+        isCapturing = false
+        if !accumulatedSamples.isEmpty { flushSegment() }
+        teardownCoreAudioObjects()
+        removeListeners()
+        DispatchQueue.main.async { [weak self] in self?.onSystemAudioLevel?(0.0) }
+        print("🛑 SystemStreamCaptureEngine stopped.")
+    }
+
+    private func teardownCoreAudioObjects() {
+        if let proc = ioProcID, aggDeviceID != 0 {
             AudioDeviceStop(aggDeviceID, proc)
             AudioDeviceDestroyIOProcID(aggDeviceID, proc)
-            ioProcID = nil
         }
+        ioProcID = nil
         if aggDeviceID != 0 {
             AudioHardwareDestroyAggregateDevice(aggDeviceID)
             aggDeviceID = 0
@@ -199,9 +272,88 @@ public class SystemStreamCaptureEngine {
             AudioHardwareDestroyProcessTap(tapID)
             tapID = 0
         }
+    }
 
-        accumulatedSamples.removeAll()
-        onSystemAudioLevel?(0.0)
-        print("🛑 SystemStreamCaptureEngine stopped.")
+    // MARK: - Restart when the output device or its rate changes
+
+    private func installListenersIfNeeded() {
+        guard !listenersInstalled else { return }
+        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &defaultOutputAddress, listenerQueue, changeListener)
+        listenerDeviceID = outputDeviceID
+        AudioObjectAddPropertyListenerBlock(listenerDeviceID, &sampleRateAddress, listenerQueue, changeListener)
+        listenersInstalled = true
+    }
+
+    private func removeListeners() {
+        guard listenersInstalled else { return }
+        AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &defaultOutputAddress, listenerQueue, changeListener)
+        AudioObjectRemovePropertyListenerBlock(listenerDeviceID, &sampleRateAddress, listenerQueue, changeListener)
+        listenersInstalled = false
+    }
+
+    private func scheduleRestart() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.restartWorkItem?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.isCapturing else { return }
+                print("🔁 Output device or sample rate changed — restarting system audio tap.")
+                self.stop()
+                do {
+                    try self.start()
+                } catch {
+                    print("⚠️ System audio restart failed: \(error.localizedDescription)")
+                    self.onError?(error.localizedDescription)
+                }
+            }
+            self.restartWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+        }
+    }
+
+    // MARK: - Core Audio helpers
+
+    private static func defaultOutputDevice() throws -> AudioObjectID {
+        var id = AudioObjectID(0)
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        let err = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &id)
+        guard err == noErr, id != 0 else { throw error(Int(err), "Failed to get default output device") }
+        return id
+    }
+
+    private static func deviceUID(_ device: AudioObjectID) throws -> String {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDeviceUID,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var uid: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        let err = AudioObjectGetPropertyData(device, &addr, 0, nil, &size, &uid)
+        guard err == noErr, let value = uid?.takeRetainedValue() else {
+            throw error(Int(err), "Failed to read output device UID")
+        }
+        return value as String
+    }
+
+    private static func nominalSampleRate(_ device: AudioObjectID) -> Double? {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyNominalSampleRate,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var rate = Float64(0)
+        var size = UInt32(MemoryLayout<Float64>.size)
+        guard AudioObjectGetPropertyData(device, &addr, 0, nil, &size, &rate) == noErr, rate > 0 else { return nil }
+        return rate
+    }
+
+    private static func error(_ code: Int, _ message: String) -> NSError {
+        NSError(domain: "SystemStreamCapture", code: code, userInfo: [NSLocalizedDescriptionKey: message])
     }
 }

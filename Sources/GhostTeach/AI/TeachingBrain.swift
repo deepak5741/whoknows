@@ -70,10 +70,10 @@ public class TeachingBrain {
     }
 
     /// Get structured answer for the UI cards
-    public func getStructuredAnswer(question: String, refinement: String = "standard") async -> AnswerModel {
+    public func getStructuredAnswer(question: String, context: String = "", refinement: String = "standard") async -> AnswerModel {
         if !geminiAPIKey.isEmpty {
             do {
-                return try await callGeminiStructured(question: question, refinement: refinement)
+                return try await callGeminiStructured(question: question, context: context, refinement: refinement)
             } catch {
                 print("⚠️ Gemini API call failed: \(error.localizedDescription), using offline structured engine.")
             }
@@ -81,9 +81,20 @@ public class TeachingBrain {
         return generateOfflineStructuredAnswer(question: question, refinement: refinement)
     }
 
+    /// Plain-English instruction for each refinement button in the UI
+    private func refinementInstruction(_ refinement: String) -> String {
+        switch refinement {
+        case "shorter": return "Make the answer much shorter: one crisp sentence for sayThis and at most 2 key points."
+        case "example": return "Ground the answer in one concrete, real-world example."
+        case "deeper": return "Go deeper: more technical detail, trade-offs and edge cases."
+        case "code": return "Include a short code snippet or pseudo-code inside the key points."
+        default: return "Give the standard answer."
+        }
+    }
+
     // ── Real Gemini API Integration ──
-    private func callGeminiStructured(question: String, refinement: String) async throws -> AnswerModel {
-        let endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=\(geminiAPIKey)"
+    private func callGeminiStructured(question: String, context: String, refinement: String) async throws -> AnswerModel {
+        let endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"
         guard let url = URL(string: endpoint) else {
             throw URLError(.badURL)
         }
@@ -91,8 +102,10 @@ public class TeachingBrain {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(geminiAPIKey, forHTTPHeaderField: "x-goog-api-key")
 
-        let promptText = "Question: \"\(question)\". Refinement: \(refinement). Subject: \(currentSubject). Length: \(answerLength). Return valid JSON with sayThis, keyPoints, likelyFollowUp."
+        let contextBlock = context.isEmpty ? "" : "Conversation so far:\n\(context)\n\n"
+        let promptText = "\(contextBlock)Question to answer: \"\(question)\"\nInstruction: \(refinementInstruction(refinement))\nSubject: \(currentSubject). Length: \(answerLength).\nReturn valid JSON with sayThis, keyPoints, likelyFollowUp."
 
         let requestBody: [String: Any] = [
             "system_instruction": [

@@ -72,12 +72,13 @@ export GEMINI_API_KEY="your-key"
 # ...or a config file in your home folder
 cp config.example.json ~/.ghostteach_config.json   # then edit the key
 
-# 3. Build and run
-swift build -c release
-.build/release/WhoKnows
+# 3. Build, package and install to /Applications/Who Knows.app
+./scripts/build-app.sh          # add --no-install to only build the .app
 ```
 
 On first run macOS asks for **Microphone**, **Screen & System Audio Recording** and (for global hotkeys) **Accessibility** permission.
+
+> If the "Them" meter stays flat while others talk, open System Settings → Privacy & Security → Screen & System Audio Recording and allow **Who Knows**. The bundle must ship `NSAudioCaptureUsageDescription` (it's in `Resources/Info.plist`), otherwise macOS hands the tap silent audio.
 
 `run.sh` relaunches an installed copy at `/Applications/Who Knows.app`.
 
@@ -117,14 +118,14 @@ On first run macOS asks for **Microphone**, **Screen & System Audio Recording** 
 
 ## Known issues / roadmap
 
-- [ ] Overlay window is fixed at 700×350; make it resizable to support the small/big layouts in `Resources/ux_designs/`.
-- [ ] System audio tap is stereo but processed as mono – de-interleave before resampling.
-- [ ] Keep a per-question history instead of one growing block of text per speaker.
+- [x] Overlay window is fixed at 700×350; make it resizable to support the small/big layouts in `Resources/ux_designs/`.
+- [x] System audio tap is stereo but processed as mono – de-interleave before resampling.
+- [x] Keep a per-question history instead of one growing block of text per speaker.
 - [ ] Detect questions automatically instead of waiting for ⌘K.
-- [ ] Pass the structured `AnswerModel` to the UI instead of flattening it to text.
+- [x] Pass the structured `AnswerModel` to the UI instead of flattening it to text.
 - [ ] Keep one long-running Whisper process instead of spawning `whisper-cli` per segment.
 - [ ] Remove hard-coded `/Users/...` and `/opt/homebrew/...` paths.
-- [ ] Send the Gemini key in the `x-goog-api-key` header instead of the URL.
+- [x] Send the Gemini key in the `x-goog-api-key` header instead of the URL.
 
 ## License
 

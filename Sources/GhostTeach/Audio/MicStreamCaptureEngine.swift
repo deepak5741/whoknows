@@ -33,7 +33,11 @@ public class MicStreamCaptureEngine: NSObject {
         // 🔑 Enable Apple Voice Processing (Hardware Acoustic Echo Cancellation)
         do {
             try inputNode.setVoiceProcessingEnabled(true)
-            print("🎙️ Mic Voice Processing (Echo Cancellation) ENABLED.")
+            // Voice processing ducks other apps' audio by default, which made the
+            // meeting ("Others") stream too quiet to transcribe. Keep ducking minimal.
+            inputNode.voiceProcessingOtherAudioDuckingConfiguration =
+                AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
+            print("🎙️ Mic Voice Processing (Echo Cancellation) ENABLED, other-audio ducking set to minimum.")
         } catch {
             print("⚠️ Could not enable voice processing: \(error.localizedDescription)")
         }
@@ -92,6 +96,14 @@ public class MicStreamCaptureEngine: NSObject {
                         }
                     }
                 }
+            }
+
+            // 5. Force a flush during long monologues (~12 s) so text keeps flowing
+            if self.accumulatedSamples.count >= 16000 * 12 {
+                let segment = self.accumulatedSamples
+                self.accumulatedSamples.removeAll()
+                self.silenceFramesCount = 0
+                self.onSpeechSegment?(segment, Date())
             }
         }
 
