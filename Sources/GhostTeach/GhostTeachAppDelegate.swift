@@ -21,6 +21,7 @@ class GhostTeachAppDelegate: NSObject, NSApplicationDelegate {
 
         // 2. Create menu bar icon
         setupStatusBar()
+        setupEditMenu()
 
         // 3. Register global keyboard shortcuts
         setupHotkeys()
@@ -87,6 +88,39 @@ class GhostTeachAppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(NSMenuItem(title: "Quit Who Knows", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
 
         statusItem.menu = menu
+    }
+
+    // ── Edit menu ──
+    // Menu-bar (LSUIElement) apps have no main menu, and without an Edit menu
+    // ⌘V/⌘C/⌘X/⌘A never reach text fields — so the API key couldn't be pasted.
+    private func setupEditMenu() {
+        let main = NSMenu()
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(NSMenuItem(title: "Quit Who Knows", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        appItem.submenu = appMenu
+        main.addItem(appItem)
+
+        let editItem = NSMenuItem()
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z"))
+        let redo = NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(redo)
+        edit.addItem(.separator())
+        edit.addItem(NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
+        edit.addItem(NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+        edit.addItem(NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
+        edit.addItem(NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
+        editItem.submenu = edit
+        main.addItem(editItem)
+        NSApp.mainMenu = main
+    }
+
+    /// True while the user is typing in one of our text fields
+    private func isEditingText(_ event: NSEvent) -> Bool {
+        guard let window = event.window ?? NSApp.keyWindow else { return false }
+        return window.firstResponder is NSText
     }
 
     // ── Global Keyboard Shortcuts ──
@@ -172,7 +206,11 @@ class GhostTeachAppDelegate: NSObject, NSApplicationDelegate {
             _ = handleKey(event)
         }
 
-        NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { event in
+        NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
+            if let self, self.isEditingText(event), !event.modifierFlags.contains(.command) {
+                if event.keyCode == 48 { self.isTabPressed = false }
+                return event   // plain typing (incl. h/s/f) goes to the field
+            }
             if handleKey(event) {
                 return nil
             }

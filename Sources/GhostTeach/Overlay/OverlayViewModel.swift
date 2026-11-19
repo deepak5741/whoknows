@@ -328,10 +328,31 @@ public class OverlayViewModel: ObservableObject {
 
     // MARK: - Settings
 
+    @Published public var apiKeyStatus: String? = nil
+    @Published public var apiKeyChecking = false
+
+    public func pasteAPIKey() {
+        guard let s = NSPasteboard.general.string(forType: .string) else {
+            apiKeyStatus = "Clipboard is empty"; return
+        }
+        apiKeyDraft = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        saveAPIKey()
+    }
+
     public func saveAPIKey() {
         let key = apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\\s", with: "", options: .regularExpression)
+        apiKeyDraft = key
         teachingBrain.saveAPIKey(key)
         objectWillChange.send()
+        guard !key.isEmpty else { apiKeyStatus = "Key removed"; return }
+        apiKeyChecking = true
+        apiKeyStatus = nil
+        Task {
+            let problem = await teachingBrain.validateKey(key)
+            apiKeyChecking = false
+            apiKeyStatus = problem ?? "Saved and verified"
+        }
     }
 
     // MARK: - Mute

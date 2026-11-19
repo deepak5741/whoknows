@@ -115,6 +115,7 @@ class OverlayWindowController {
             ("compact", {}),
             ("compact-light", { self.viewModel.isDarkTheme = false }),
             ("compact-hidden", { self.viewModel.isDarkTheme = true; self.viewModel.toggleCollapsed() }),
+            ("settings", { self.viewModel.openSettings(); self.viewModel.apiKeyDraft = "AIzaSyExampleKey123"; self.viewModel.apiKeyStatus = "Saved and verified" }),
         ]
         func run(_ i: Int) {
             guard i < shots.count else { NSApp.terminate(nil); return }

@@ -998,9 +998,9 @@ struct SettingsScreen: View {
             ScrollView(.vertical, showsIndicators: false) {
                 let grid = Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: wide ? 2 : 1)
                 LazyVGrid(columns: grid, alignment: .leading, spacing: 14) {
+                    aiKey
                     appearance
                     answers
-                    aiKey
                     audio
                     privacy
                     shortcuts
@@ -1069,6 +1069,8 @@ struct SettingsScreen: View {
         }
     }
 
+    @State private var revealKey = false
+
     private var aiKey: some View {
         card("Gemini API key") {
             HStack(spacing: 6) {
@@ -1076,17 +1078,42 @@ struct SettingsScreen: View {
                 Text(vm.hasAPIKey ? "Connected — answers from Gemini 2.0 Flash" : "Not set — using offline answers")
                     .font(.system(size: 12)).foregroundColor(t.text2)
             }
-            HStack(spacing: 8) {
-                SecureField("Paste your key", text: $vm.apiKeyDraft)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                    .padding(.horizontal, 10)
-                    .frame(height: 32)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(t.input))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(t.border, lineWidth: 1))
-                    .accessibilityLabel("Gemini API key")
-                Button("Save") { vm.saveAPIKey() }.buttonStyle(SecondaryButtonStyle())
+            HStack(spacing: 6) {
+                Group {
+                    if revealKey {
+                        TextField("Paste your key", text: $vm.apiKeyDraft)
+                    } else {
+                        SecureField("Paste your key", text: $vm.apiKeyDraft)
+                    }
+                }
+                .textFieldStyle(.plain)
+                .font(.system(size: 13, design: .monospaced))
+                .onSubmit { vm.saveAPIKey() }
+                .accessibilityLabel("Gemini API key")
+                Button { revealKey.toggle() } label: {
+                    Image(systemName: revealKey ? "eye.slash" : "eye").font(.system(size: 11)).foregroundColor(t.text3)
+                }
+                .buttonStyle(.plain)
+                .help(revealKey ? "Hide key" : "Show key")
             }
+            .padding(.horizontal, 10)
+            .frame(height: 32)
+            .background(RoundedRectangle(cornerRadius: 8).fill(t.input))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(t.border, lineWidth: 1))
+            HStack(spacing: 8) {
+                Button { vm.pasteAPIKey() } label: { Label("Paste from clipboard", systemImage: "doc.on.clipboard") }
+                    .buttonStyle(SecondaryButtonStyle())
+                Button("Save") { vm.saveAPIKey() }.buttonStyle(SecondaryButtonStyle())
+                if vm.apiKeyChecking {
+                    ProgressView().controlSize(.small)
+                } else if let status = vm.apiKeyStatus {
+                    Text(status).font(.system(size: 11.5))
+                        .foregroundColor(status == "Saved and verified" ? t.live : t.warn)
+                        .lineLimit(2)
+                }
+            }
+            Text("Get a free key at aistudio.google.com/apikey")
+                .font(.system(size: 11)).foregroundColor(t.text3)
         }
     }
 

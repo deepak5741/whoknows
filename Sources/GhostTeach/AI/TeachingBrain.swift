@@ -69,6 +69,27 @@ public class TeachingBrain {
         }
     }
 
+    /// Checks a key against the Gemini API. Returns nil when valid, else a short reason.
+    public func validateKey(_ key: String) async -> String? {
+        guard !key.isEmpty, let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1") else {
+            return "Key is empty"
+        }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 8
+        req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
+        do {
+            let (_, resp) = try await URLSession.shared.data(for: req)
+            switch (resp as? HTTPURLResponse)?.statusCode ?? 0 {
+            case 200: return nil
+            case 400, 401, 403: return "Gemini rejected this key"
+            case 429: return nil // valid key, just rate-limited
+            default: return "Could not verify the key right now"
+            }
+        } catch {
+            return "No internet connection to verify the key"
+        }
+    }
+
     /// Get structured answer for the UI cards
     public func getStructuredAnswer(question: String, context: String = "", refinement: String = "standard") async -> AnswerModel {
         if !geminiAPIKey.isEmpty {
