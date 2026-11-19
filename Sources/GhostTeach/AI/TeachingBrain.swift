@@ -90,16 +90,87 @@ public class TeachingBrain {
         }
     }
 
+    // ── Model selection ──
+    // Google retires model names often (gemini-2.0-flash now 404s) and the free tier
+    // is frequently overloaded (503). Try a list, remember what worked, skip retired
+    // models, and hedge: if the first model is slow, race the next one.
+    private static let modelCandidates = [
+        "gemini-3-flash-preview", "gemini-3.1-flash-lite", "gemini-flash-latest",
+        "gemini-3.8-flash", "gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-2.5-flash"
+    ]
+    private let lock = NSLock()
+    private var stickyModel: String? = UserDefaults.standard.string(forKey: "wk.geminiModel")
+    private var deadModels: Set<String> = []
+    private var noThinkingConfig: Set<String> = []
+    private var _lastError: String?
+    private var _activeModel: String?
+
+    /// Why the last Gemini call failed (nil when it succeeded)
+    public var lastError: String? { lock.withLock { _lastError } }
+    /// Model that answered last
+    public var activeModel: String? { lock.withLock { _activeModel ?? stickyModel } }
+
+    private func orderedModels() -> [String] {
+        lock.withLock {
+            var list = Self.modelCandidates.filter { !deadModels.contains($0) }
+            if let s = stickyModel, let i = list.firstIndex(of: s) { list.remove(at: i); list.insert(s, at: 0) }
+            return list
+        }
+    }
+
     /// Get structured answer for the UI cards
     public func getStructuredAnswer(question: String, context: String = "", refinement: String = "standard") async -> AnswerModel {
         if !geminiAPIKey.isEmpty {
-            do {
-                return try await callGeminiStructured(question: question, context: context, refinement: refinement)
-            } catch {
-                print("⚠️ Gemini API call failed: \(error.localizedDescription), using offline structured engine.")
+            if let answer = await askGemini(question: question, context: context, refinement: refinement) {
+                lock.withLock { _lastError = nil }
+                return answer
             }
+            print("⚠️ Gemini failed: \(lastError ?? "unknown"), using offline answer")
+        } else {
+            lock.withLock { _lastError = nil }
         }
         return generateOfflineStructuredAnswer(question: question, refinement: refinement)
+    }
+
+    private enum Outcome { case answer(AnswerModel, String), failed, hedge }
+
+    private func askGemini(question: String, context: String, refinement: String) async -> AnswerModel? {
+        let models = orderedModels()
+        guard !models.isEmpty else { lock.withLock { _lastError = "No Gemini model available for this key" }; return nil }
+
+        return await withTaskGroup(of: Outcome.self) { group in
+            var next = 0
+            var inFlight = 0
+            func launch() -> Bool {
+                guard next < models.count else { return false }
+                let model = models[next]; next += 1; inFlight += 1
+                group.addTask {
+                    do {
+                        let a = try await self.callGeminiStructured(model: model, question: question, context: context, refinement: refinement)
+                        return .answer(a, model)
+                    } catch { return .failed }
+                }
+                return true
+            }
+            _ = launch()
+            group.addTask { try? await Task.sleep(nanoseconds: 3_500_000_000); return .hedge }
+
+            for await outcome in group {
+                switch outcome {
+                case .answer(let a, let model):
+                    group.cancelAll()
+                    lock.withLock { stickyModel = model; _activeModel = model }
+                    UserDefaults.standard.set(model, forKey: "wk.geminiModel")
+                    return a
+                case .failed:
+                    inFlight -= 1
+                    if !launch() && inFlight == 0 { group.cancelAll(); return nil }
+                case .hedge:
+                    _ = launch()   // first model is slow — race the next one
+                }
+            }
+            return nil
+        }
     }
 
     /// Plain-English instruction for each refinement button in the UI
@@ -114,65 +185,98 @@ public class TeachingBrain {
     }
 
     // ── Real Gemini API Integration ──
-    private func callGeminiStructured(question: String, context: String, refinement: String) async throws -> AnswerModel {
-        let endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"
-        guard let url = URL(string: endpoint) else {
+    private func callGeminiStructured(model: String, question: String, context: String, refinement: String) async throws -> AnswerModel {
+        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent") else {
             throw URLError(.badURL)
         }
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
+        request.timeoutInterval = 20
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(geminiAPIKey, forHTTPHeaderField: "x-goog-api-key")
 
         let contextBlock = context.isEmpty ? "" : "Conversation so far:\n\(context)\n\n"
         let promptText = "\(contextBlock)Question to answer: \"\(question)\"\nInstruction: \(refinementInstruction(refinement))\nSubject: \(currentSubject). Length: \(answerLength).\nReturn valid JSON with sayThis, keyPoints, likelyFollowUp."
 
-        let requestBody: [String: Any] = [
-            "system_instruction": [
-                "parts": [["text": systemPrompt]]
-            ],
-            "contents": [
-                [
-                    "role": "user",
-                    "parts": [["text": promptText]]
-                ]
-            ],
-            "generationConfig": [
-                "maxOutputTokens": 300,
-                "temperature": 0.2,
-                "response_mime_type": "application/json"
-            ]
+        var generationConfig: [String: Any] = [
+            "maxOutputTokens": 1024,
+            "temperature": 0.2,
+            "response_mime_type": "application/json"
         ]
+        // Keep "thinking" to a minimum so answers come back fast
+        let skipThinking = lock.withLock { noThinkingConfig.contains(model) }
+        if !skipThinking {
+            let level = model.contains("lite") || model.contains("3-flash-preview") ? "minimal" : "low"
+            generationConfig["thinkingConfig"] = ["thinkingLevel": level]
+        }
 
+        let requestBody: [String: Any] = [
+            "system_instruction": ["parts": [["text": systemPrompt]]],
+            "contents": [["role": "user", "parts": [["text": promptText]]]],
+            "generationConfig": generationConfig
+        ]
         request.httpBody = try JSONSerialization.data(withJSONObject: requestBody)
 
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse, (200...299).contains(httpResponse.statusCode) else {
-            let errorText = String(data: data, encoding: .utf8) ?? "Unknown HTTP error"
-            throw NSError(domain: "GeminiAPI", code: 2, userInfo: [NSLocalizedDescriptionKey: errorText])
+        let data: Data, response: URLResponse
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch {
+            if (error as? URLError)?.code != .cancelled {
+                lock.withLock { _lastError = (error as? URLError)?.code == .timedOut ? "Gemini timed out" : "No connection to Gemini" }
+            }
+            throw error
+        }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200...299).contains(status) else {
+            let message = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])
+                .flatMap { $0["error"] as? [String: Any] }?["message"] as? String ?? "HTTP \(status)"
+            lock.withLock {
+                switch status {
+                case 404: deadModels.insert(model)                         // retired / not available
+                case 400 where message.lowercased().contains("think"): noThinkingConfig.insert(model)
+                default: break
+                }
+                _lastError = switch status {
+                case 400 where message.lowercased().contains("api key"), 401, 403: "Gemini rejected the API key"
+                case 429: "Gemini free-tier limit reached, try again in a minute"
+                case 503: "Gemini is overloaded right now"
+                default: "Gemini error: \(message.prefix(80))"
+                }
+            }
+            // A thinking-config rejection is worth one immediate retry without it
+            if status == 400, lock.withLock({ noThinkingConfig.contains(model) }), !skipThinking {
+                return try await callGeminiStructured(model: model, question: question, context: context, refinement: refinement)
+            }
+            throw NSError(domain: "GeminiAPI", code: status, userInfo: [NSLocalizedDescriptionKey: message])
         }
 
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let candidates = json["candidates"] as? [[String: Any]],
-              let firstCandidate = candidates.first,
-              let content = firstCandidate["content"] as? [String: Any],
-              let parts = content["parts"] as? [[String: Any]],
-              let firstPart = parts.first,
-              let rawText = firstPart["text"] as? String else {
+              let content = candidates.first?["content"] as? [String: Any],
+              let parts = content["parts"] as? [[String: Any]] else {
+            lock.withLock { _lastError = "Gemini returned an empty answer" }
             throw NSError(domain: "GeminiAPI", code: 3, userInfo: [NSLocalizedDescriptionKey: "Malformed Gemini response"])
         }
+        // Skip any "thought" parts; take the answer text
+        let rawText = parts.filter { ($0["thought"] as? Bool) != true }.compactMap { $0["text"] as? String }.joined()
+        let cleaned = rawText
+            .replacingOccurrences(of: "^```(json)?\\s*", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "\\s*```\\s*$", with: "", options: .regularExpression)
 
-        // Parse JSON
-        if let parsedData = rawText.data(using: .utf8),
+        if let parsedData = cleaned.data(using: .utf8),
            let obj = try? JSONSerialization.jsonObject(with: parsedData) as? [String: Any] {
-            let say = obj["sayThis"] as? String ?? "Focus on the core concept and explain the fundamentals first."
+            let say = obj["sayThis"] as? String ?? ""
             let points = obj["keyPoints"] as? [String] ?? []
-            let followUp = obj["likelyFollowUp"] as? String ?? "Can you explain trade-offs and edge cases?"
+            let followUp = obj["likelyFollowUp"] as? String ?? ""
+            guard !say.isEmpty else { throw NSError(domain: "GeminiAPI", code: 4) }
             return AnswerModel(sayThis: say, keyPoints: points, likelyFollowUp: followUp)
         }
-
-        return AnswerModel(sayThis: rawText, keyPoints: [], likelyFollowUp: "")
+        guard !cleaned.isEmpty else {
+            lock.withLock { _lastError = "Gemini returned an empty answer" }
+            throw NSError(domain: "GeminiAPI", code: 4)
+        }
+        return AnswerModel(sayThis: cleaned, keyPoints: [], likelyFollowUp: "")
     }
 
     // ── Smart Offline Structured Knowledge Engine ──

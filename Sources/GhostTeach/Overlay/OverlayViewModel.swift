@@ -255,6 +255,7 @@ public class OverlayViewModel: ObservableObject {
                 qaHistory[i].answer = answer
                 qaHistory[i].isLoading = false
             }
+            reportAIError()
         }
     }
 
@@ -262,6 +263,17 @@ public class OverlayViewModel: ObservableObject {
     public func recap() {
         ask("Recap the conversation so far: what has been asked, what I answered, and what I should say next.")
     }
+
+    /// Show why Gemini failed instead of silently showing the offline answer
+    private func reportAIError() {
+        if hasAPIKey, let err = teachingBrain.lastError {
+            statusMessage = "\(err). Showing an offline answer — press regenerate to retry."
+        } else if statusMessage?.contains("offline answer") == true {
+            statusMessage = nil
+        }
+    }
+
+    public var aiModelName: String? { teachingBrain.activeModel }
 
     public func regenerate() { refine(selectedEntry?.refinement ?? "standard") }
 
@@ -282,6 +294,7 @@ public class OverlayViewModel: ObservableObject {
                 qaHistory[i].answer = answer
                 qaHistory[i].isLoading = false
             }
+            reportAIError()
         }
     }
 

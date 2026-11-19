@@ -35,7 +35,7 @@ Run with `WK_SNAPSHOT=/tmp/wk` to re-render these screenshots.
   - **Others** – system / meeting audio via a Core Audio process tap (macOS 14.2+).
 - **On-device transcription** with [whisper.cpp](https://github.com/ggerganov/whisper.cpp) (`ggml-base.en`, falls back to `ggml-tiny.en`).
 - **Voice activity detection** – audio is cut into utterances after ~0.75 s of silence.
-- **AI answers** from Gemini 2.0 Flash in a structured format: *Say this*, *Key points*, *Likely follow-up*. Works offline with a small built-in fallback.
+- **AI answers** from Gemini (auto-picks an available Flash model) in a structured format: *Say this*, *Key points*, *Likely follow-up*. Works offline with a small built-in fallback.
 - **Floating overlay** – always on top, on all Spaces, collapsible to a pill, adjustable transparency, focus mode.
 - **Transcript export** to Markdown on the Desktop.
 

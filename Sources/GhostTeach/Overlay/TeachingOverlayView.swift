@@ -1075,7 +1075,7 @@ struct SettingsScreen: View {
         card("Gemini API key") {
             HStack(spacing: 6) {
                 Circle().fill(vm.hasAPIKey ? t.live : t.warn).frame(width: 7, height: 7)
-                Text(vm.hasAPIKey ? "Connected — answers from Gemini 2.0 Flash" : "Not set — using offline answers")
+                Text(vm.hasAPIKey ? "Connected" + (vm.aiModelName.map { " — answers from \($0)" } ?? "") : "Not set — using offline answers")
                     .font(.system(size: 12)).foregroundColor(t.text2)
             }
             HStack(spacing: 6) {

@@ -53,4 +53,22 @@ enum SelfTest {
         RunLoop.main.run()
         exit(0)
     }
+
+    /// WhoKnows --ask "question": runs the real Gemini path and prints timing
+    static func ask(_ question: String) -> Never {
+        let brain = TeachingBrain()
+        Task {
+            for q in [question, question] {
+                let t = Date()
+                let a = await brain.getStructuredAnswer(question: q)
+                print(String(format: "%.2fs  model=%@  error=%@", Date().timeIntervalSince(t), brain.activeModel ?? "-", brain.lastError ?? "none"))
+                print("  say: \(a.sayThis)")
+                a.keyPoints.forEach { print("  • \($0)") }
+                print("  next: \(a.likelyFollowUp)")
+            }
+            exit(0)
+        }
+        RunLoop.main.run()
+        exit(0)
+    }
 }
