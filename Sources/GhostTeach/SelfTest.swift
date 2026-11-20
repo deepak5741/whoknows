@@ -80,4 +80,37 @@ enum SelfTest {
         RunLoop.main.run()
         exit(0)
     }
+
+    /// WhoKnows --transcript-test: scripted interleaved conversation through the real
+    /// transcript model. Checks blocks keep growing per speaker until ⌘K seals them.
+    @available(macOS 14.2, *)
+    @MainActor static func transcriptTest() -> Never {
+        let vm = OverlayViewModel()
+        vm.sessionStartedAt = Date().addingTimeInterval(-60)
+        let t = Date()
+        let (a, b, c, d, e) = (UUID(), UUID(), UUID(), UUID(), UUID())
+        func r(_ who: String, _ id: UUID, _ text: String, final: Bool) {
+            vm.applyTranscript(.init(speaker: who, utteranceID: id, text: text, isFinal: final, timestamp: t))
+        }
+        func dump(_ label: String) {
+            print("── \(label)")
+            for (i, item) in vm.dialogueList.enumerated() {
+                print("  [\(i)] \(item.speaker == "Me" ? "You " : "Them")\(item.isOpen ? " (open)" : "       ") \(item.isPartial ? "~" : " ") \(item.text)")
+            }
+        }
+        r("Others", a, "So tell me about", final: false)
+        r("Me", b, "Sure", final: true)
+        r("Others", a, "So tell me about a project you led.", final: true)
+        r("Others", c, "What was the hardest", final: false)
+        r("Me", d, "In my last role I", final: false)
+        r("Others", c, "What was the hardest part?", final: true)
+        r("Others", a, "So tell me", final: false)          // late partial — must be ignored
+        r("Me", d, "In my last role I led payments.", final: true)
+        dump("Round 1 while talking (expect ONE Them block, ONE You block)")
+        print("  ⌘K question sent → \"\(vm.dialogueList.first { $0.speaker == "Others" }!.text)\"")
+        vm.requestWhatShouldISay()
+        r("Others", e, "Okay, and how did you measure success?", final: true)
+        dump("After ⌘K + new question (expect old blocks sealed, NEW open Them block)")
+        exit(0)
+    }
 }

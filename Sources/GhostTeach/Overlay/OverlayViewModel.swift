@@ -6,23 +6,34 @@ import AppKit
 // Dialogue Item — one transcribed utterance
 // ─────────────────────────────────────────────
 public struct DialogueItem: Identifiable, Equatable {
+    /// One utterance inside a block. Kept in speaking order and updated in place,
+    /// so a partial or final can arrive in any order without breaking the block.
+    public struct Part: Equatable {
+        public let utteranceID: UUID
+        public var text: String
+        public var isFinal: Bool
+        public let startedAt: Date      // when this utterance began
+        public var updatedAt: Date      // last time its text changed
+    }
+
     public let id = UUID()
     public var speaker: String // "Me" or "Others"
-    public var text: String
+    public var parts: [Part] = []
     public let timestamp: Date
     public let formattedTime: String
-    public var utteranceID: UUID?          // utterance currently being written into this line
-    public var isPartial: Bool = false
-    /// Text from earlier utterances of the same turn (a line = one speaker's turn)
-    public var committed: String = ""
     public var lastUpdate: Date = Date()
+    /// Open = still collecting this speaker's words for the current round.
+    /// Everything a speaker says keeps going into their open block until the
+    /// transcript is sent to the AI (⌘K / Ask); then blocks are sealed.
+    public var isOpen: Bool = true
 
-    public init(speaker: String, text: String, timestamp: Date = Date(), utteranceID: UUID? = nil, isPartial: Bool = false) {
+    public var text: String { parts.map(\.text).filter { !$0.isEmpty }.joined(separator: " ") }
+    public var isPartial: Bool { parts.contains { !$0.isFinal } }
+    public func contains(_ id: UUID) -> Bool { parts.contains { $0.utteranceID == id } }
+
+    public init(speaker: String, timestamp: Date = Date()) {
         self.speaker = speaker
-        self.text = text
         self.timestamp = timestamp
-        self.utteranceID = utteranceID
-        self.isPartial = isPartial
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm:ss"
         self.formattedTime = formatter.string(from: timestamp)
@@ -209,13 +220,13 @@ public class OverlayViewModel: ObservableObject {
     //   meeting audio leaking into the mic when you're on speakers.
     // • Results from a previous session are ignored.
 
-    private var sessionStartedAt = Date.distantPast
+    var sessionStartedAt = Date.distantPast
 
     /// Last words of the speaker's current turn, given to Whisper as context
     private func whisperPrompt(for speaker: String) -> String? {
-        guard let last = dialogueList.last, last.speaker == speaker,
-              Date().timeIntervalSince(last.lastUpdate) < 3 else { return nil }
-        return String(last.text.suffix(200))
+        guard let block = dialogueList.last(where: { $0.speaker == speaker && $0.isOpen }),
+              Date().timeIntervalSince(block.lastUpdate) < 5 else { return nil }
+        return String(block.text.suffix(200))
     }
 
     private func words(_ s: String) -> Set<String> {
@@ -227,51 +238,48 @@ public class OverlayViewModel: ObservableObject {
     private func isEcho(_ text: String, at time: Date) -> Bool {
         let mine = words(text)
         guard mine.count >= 2 else { return false }
-        let theirs = dialogueList.filter {
-            $0.speaker == "Others" && time >= $0.timestamp.addingTimeInterval(-2) && time <= $0.lastUpdate.addingTimeInterval(2)
-        }
+        let theirs = dialogueList.filter { $0.speaker == "Others" }.flatMap(\.parts)
+            .filter { time >= $0.startedAt.addingTimeInterval(-2) && time <= $0.updatedAt.addingTimeInterval(2) }
             .reduce(into: Set<String>()) { $0.formUnion(words($1.text)) }
         guard !theirs.isEmpty else { return false }
         return Double(mine.intersection(theirs).count) / Double(mine.count) >= 0.6
     }
 
-    private func applyTranscript(_ r: WhisperTranscriptionEngine.Result) {
+    func applyTranscript(_ r: WhisperTranscriptionEngine.Result) {
         guard r.timestamp >= sessionStartedAt else { return }   // stale result from an older session
         let text = r.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let now = Date()
 
         // Echo guard (speaker bleed into the mic)
         if r.speaker == "Me", !text.isEmpty, isEcho(text, at: r.timestamp) {
-            if let i = dialogueList.lastIndex(where: { $0.utteranceID == r.utteranceID }) { revertLine(i) }
+            if let i = dialogueList.lastIndex(where: { $0.contains(r.utteranceID) }) { removePart(r.utteranceID, from: i) }
             return
         }
 
-        if let i = dialogueList.lastIndex(where: { $0.utteranceID == r.utteranceID }) {
-            // Already showing this utterance
-            if !r.isFinal && !dialogueList[i].isPartial { return }   // late partial after final
+        if let i = dialogueList.lastIndex(where: { $0.contains(r.utteranceID) }),
+           let p = dialogueList[i].parts.firstIndex(where: { $0.utteranceID == r.utteranceID }) {
+            // This utterance is already in a block (possibly sealed since): update in place
+            if !r.isFinal && dialogueList[i].parts[p].isFinal { return }   // late partial after final
             if text.isEmpty {
-                if r.isFinal { revertLine(i) }                          // turned out to be noise
+                if r.isFinal { removePart(r.utteranceID, from: i) }      // turned out to be noise
                 return
             }
-            let base = dialogueList[i].committed
-            dialogueList[i].text = base.isEmpty ? text : base + " " + text
-            dialogueList[i].isPartial = !r.isFinal
+            dialogueList[i].parts[p].text = text
+            dialogueList[i].parts[p].isFinal = r.isFinal
+            dialogueList[i].parts[p].updatedAt = now
             dialogueList[i].lastUpdate = now
         } else {
             guard !text.isEmpty else { return }
-            if let last = dialogueList.indices.last,
-               dialogueList[last].speaker == r.speaker,
-               !dialogueList[last].isPartial,
-               now.timeIntervalSince(dialogueList[last].lastUpdate) < 2.5 {
-                // Same speaker kept going: continue their turn
-                dialogueList[last].committed = dialogueList[last].text
-                dialogueList[last].utteranceID = r.utteranceID
-                dialogueList[last].text += " " + text
-                dialogueList[last].isPartial = !r.isFinal
-                dialogueList[last].lastUpdate = now
+            let part = DialogueItem.Part(utteranceID: r.utteranceID, text: text, isFinal: r.isFinal,
+                                         startedAt: r.timestamp, updatedAt: now)
+            if let open = dialogueList.lastIndex(where: { $0.speaker == r.speaker && $0.isOpen }) {
+                // Keep growing this speaker's open block, even if the other person
+                // spoke in between — no new line until the round is sent to the AI.
+                dialogueList[open].parts.append(part)
+                dialogueList[open].lastUpdate = now
             } else {
-                var item = DialogueItem(speaker: r.speaker, text: text, timestamp: r.timestamp,
-                                        utteranceID: r.utteranceID, isPartial: !r.isFinal)
+                var item = DialogueItem(speaker: r.speaker, timestamp: r.timestamp)
+                item.parts = [part]
                 item.lastUpdate = now
                 dialogueList.append(item)
                 if dialogueList.count > maxDialogueItems {
@@ -280,12 +288,13 @@ public class OverlayViewModel: ObservableObject {
             }
         }
 
-        // When "Others" finishes a sentence, remove "Me" lines that just echoed it
+        // When "Others" finishes a sentence, remove "Me" parts that just echoed it
         if r.isFinal, r.speaker == "Others" {
-            for j in dialogueList.indices.reversed() where dialogueList[j].speaker == "Me"
-                && now.timeIntervalSince(dialogueList[j].lastUpdate) < 15
-                && isEcho(dialogueList[j].text, at: dialogueList[j].timestamp) {
-                dialogueList.remove(at: j)
+            let echoes = dialogueList.filter { $0.speaker == "Me" }.flatMap(\.parts)
+                .filter { now.timeIntervalSince($0.updatedAt) < 15 && isEcho($0.text, at: $0.startedAt) }
+                .map(\.utteranceID)
+            for id in echoes {
+                if let j = dialogueList.lastIndex(where: { $0.contains(id) }) { removePart(id, from: j) }
             }
         }
 
@@ -294,17 +303,11 @@ public class OverlayViewModel: ObservableObject {
         }
     }
 
-    /// Drop the current utterance's text from line i (keeps earlier parts of the turn)
-    private func revertLine(_ i: Int) {
-        let base = dialogueList[i].committed
-        if base.isEmpty {
-            dialogueList.remove(at: i)
-        } else {
-            dialogueList[i].text = base
-            dialogueList[i].committed = ""
-            dialogueList[i].utteranceID = nil
-            dialogueList[i].isPartial = false
-        }
+    /// Remove one utterance from block i; drop the block if it becomes empty
+    private func removePart(_ id: UUID, from i: Int) {
+        guard dialogueList.indices.contains(i) else { return }
+        dialogueList[i].parts.removeAll { $0.utteranceID == id }
+        if dialogueList[i].parts.isEmpty { dialogueList.remove(at: i) }
     }
 
     // MARK: - Asking
@@ -313,6 +316,12 @@ public class OverlayViewModel: ObservableObject {
     public func requestWhatShouldISay() {
         let question = detectLatestQuestion()
         ask(question)
+    }
+
+    /// Close the current round: the open blocks become history and the next words
+    /// from either speaker start fresh blocks.
+    private func sealOpenBlocks() {
+        for i in dialogueList.indices where dialogueList[i].isOpen { dialogueList[i].isOpen = false }
     }
 
     /// Footer input — ask a typed question (empty input = ⌘K behaviour)
@@ -369,7 +378,8 @@ public class OverlayViewModel: ObservableObject {
 
     public func regenerate() { refine(selectedEntry?.refinement ?? "standard") }
 
-    private func ask(_ question: String) {
+    func ask(_ question: String) {
+        defer { sealOpenBlocks() }
         showSettings = false
         showHistory = false
         var entry = QAEntry(question: question, sessionTime: formattedDuration, answer: nil, isLoading: true)
@@ -390,22 +400,22 @@ public class OverlayViewModel: ObservableObject {
         }
     }
 
+    /// The question is everything the other person said in the current round
+    /// (their open block). Falls back to their last block, then to my last block.
     private func detectLatestQuestion() -> String {
-        let recentOthers = dialogueList.filter { $0.speaker == "Others" }.suffix(3)
-        let source = recentOthers.isEmpty ? dialogueList.filter { $0.speaker == "Me" }.suffix(1) : recentOthers
-        guard !source.isEmpty else { return "What should I say next?" }
-
-        let sentences = source.map(\.text).joined(separator: " ")
-            .components(separatedBy: CharacterSet(charactersIn: ".?!"))
-        // Prefer the last sentence that was actually a question
-        let joined = source.map(\.text).joined(separator: " ")
-        if let qRange = joined.range(of: "?", options: .backwards) {
-            let before = joined[..<qRange.lowerBound]
-            let start = before.lastIndex(where: { ".!?".contains($0) }).map { before.index(after: $0) } ?? before.startIndex
-            let q = joined[start...qRange.lowerBound].trimmingCharacters(in: .whitespaces)
-            if q.count > 3 { return q }
+        let block = dialogueList.last(where: { $0.speaker == "Others" && $0.isOpen })
+            ?? dialogueList.last(where: { $0.speaker == "Others" })
+            ?? dialogueList.last(where: { $0.speaker == "Me" })
+        guard let text = block?.text.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+            return "What should I say next?"
         }
-        return sentences.map { $0.trimmingCharacters(in: .whitespaces) }.last(where: { !$0.isEmpty }) ?? joined
+        // Very long rounds: keep the most recent part, cut at a sentence start
+        guard text.count > 700 else { return text }
+        let tail = String(text.suffix(700))
+        if let dot = tail.firstIndex(where: { ".?!".contains($0) }) {
+            return tail[tail.index(after: dot)...].trimmingCharacters(in: .whitespaces)
+        }
+        return tail
     }
 
     private func transcriptContext() -> String {
