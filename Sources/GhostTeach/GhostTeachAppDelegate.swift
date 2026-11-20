@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Combine
 
 // ─────────────────────────────────────────────
 // App Delegate — Sets up the overlay + status bar
@@ -13,6 +14,7 @@ class GhostTeachAppDelegate: NSObject, NSApplicationDelegate {
     var statusItem: NSStatusItem!
     private var isTabPressed = false
     private var lastSTime: TimeInterval = 0
+    private var shortcutObserver: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // 1. Create the invisible overlay
@@ -50,43 +52,38 @@ class GhostTeachAppDelegate: NSObject, NSApplicationDelegate {
             button.toolTip = "Who Knows — AI Co-Pilot"
         }
 
+        setupStatusBarMenu()
+    }
+
+    /// Menu bar menu; each item shows the user's current shortcut
+    private func setupStatusBarMenu() {
+        let store = ShortcutStore.shared
         let menu = NSMenu()
         menu.addItem(NSMenuItem(title: "🎓 Who Knows", action: nil, keyEquivalent: ""))
         menu.addItem(NSMenuItem.separator())
-
-        let toggleItem = NSMenuItem(title: "Toggle Overlay (⌘\\)", action: #selector(toggleOverlay), keyEquivalent: "\\")
-        toggleItem.keyEquivalentModifierMask = [.command]
-        menu.addItem(toggleItem)
-
-        let showItem = NSMenuItem(title: "Show Overlay (Tab+S twice)", action: #selector(showOverlay), keyEquivalent: "")
-        menu.addItem(showItem)
-
-        let hideItem = NSMenuItem(title: "Hide Overlay (Tab+H)", action: #selector(hideOverlay), keyEquivalent: "")
-        menu.addItem(hideItem)
-
-        let focusItem = NSMenuItem(title: "Focus Mode — 0% Translucent (Tab+F / ⌥F)", action: #selector(toggleFocusMode), keyEquivalent: "f")
-        focusItem.keyEquivalentModifierMask = [.option]
-        menu.addItem(focusItem)
-
-        let muteItem = NSMenuItem(title: "Mute / Unmute Me (⌘M)", action: #selector(toggleMute), keyEquivalent: "m")
-        muteItem.keyEquivalentModifierMask = [.command]
-        menu.addItem(muteItem)
-
-        let othersMuteItem = NSMenuItem(title: "Mute / Unmute Other Person (⌘⇧M)", action: #selector(toggleOthersMute), keyEquivalent: "m")
-        othersMuteItem.keyEquivalentModifierMask = [.command, .shift]
-        menu.addItem(othersMuteItem)
-
-        let ghostItem = NSMenuItem(title: "Share View with Other Person (⌘⇧G)", action: #selector(toggleGhostMode), keyEquivalent: "g")
-        ghostItem.keyEquivalentModifierMask = [.command, .shift]
-        menu.addItem(ghostItem)
-
-        let adviceItem = NSMenuItem(title: "What should I say? (⌘K)", action: #selector(requestAdvice), keyEquivalent: "k")
-        adviceItem.keyEquivalentModifierMask = [.command]
-        menu.addItem(adviceItem)
-
+        let items: [(ShortcutAction, Selector)] = [
+            (.toggleOverlay, #selector(toggleOverlay)),
+            (.toggleListening, #selector(toggleListening)),
+            (.assist, #selector(requestAdvice)),
+            (.muteMe, #selector(toggleMute)),
+            (.muteOthers, #selector(toggleOthersMute)),
+            (.focusMode, #selector(toggleFocusMode)),
+            (.shareView, #selector(toggleGhostMode)),
+        ]
+        for (action, sel) in items {
+            let keys = store.label(action)
+            let item = NSMenuItem(title: keys.isEmpty ? action.title : "\(action.title)   \(keys)", action: sel, keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+        }
+        menu.addItem(NSMenuItem(title: "Show Overlay (Tab+S twice)", action: #selector(showOverlay), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Hide Overlay (Tab+H)", action: #selector(hideOverlay), keyEquivalent: ""))
+        menu.addItem(NSMenuItem.separator())
+        let edit = NSMenuItem(title: "Change Shortcuts…", action: #selector(openShortcutSettings), keyEquivalent: "")
+        edit.target = self
+        menu.addItem(edit)
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: "Quit Who Knows", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
-
         statusItem.menu = menu
     }
 
@@ -127,12 +124,23 @@ class GhostTeachAppDelegate: NSObject, NSApplicationDelegate {
     private func setupHotkeys() {
         let handleKey: (NSEvent) -> Bool = { [weak self] event in
             guard let self = self else { return false }
+            // Recording a new shortcut in Settings: the key press is the new shortcut
+            if ShortcutStore.shared.recording != nil {
+                return ShortcutStore.shared.capture(event)
+            }
             let flags = event.modifierFlags
             let chars = event.charactersIgnoringModifiers ?? ""
 
             // Track Tab key down / up (Virtual Keycode 48 = Tab)
             if event.keyCode == 48 {
                 self.isTabPressed = (event.type == .keyDown)
+            }
+
+            // User-configurable shortcuts first (Settings → Keyboard shortcuts), so they win
+            // over the built-in Tab chords below. Every user-configurable shortcut (Settings → Keyboard shortcuts)
+            if event.type == .keyDown, let action = ShortcutStore.shared.action(for: event) {
+                self.perform(action)
+                return true
             }
 
             // Tab + H (1 time): Hide overlay
@@ -155,47 +163,9 @@ class GhostTeachAppDelegate: NSObject, NSApplicationDelegate {
                 return true
             }
 
-            // Tab + F (or ⌥F): Toggle Focus Mode (0% transparency + key focus)
-            if (event.type == .keyDown && event.keyCode == 3 && self.isTabPressed) ||
-               (event.type == .keyDown && flags.contains(.option) && chars.lowercased() == "f") {
+            // Tab + F: Toggle Focus Mode (⌥F is a configurable shortcut) (0% transparency + key focus)
+            if event.type == .keyDown && event.keyCode == 3 && self.isTabPressed {
                 self.toggleFocusMode()
-                return true
-            }
-
-            // ⌘\ or ⌘⇧O: Toggle overlay / Collapse
-            if event.type == .keyDown && ((flags.contains(.command) && chars == "\\") ||
-               (flags.contains([.command, .shift]) && chars.lowercased() == "o")) {
-                self.toggleOverlay()
-                return true
-            }
-
-            // ⌘⇧M: Toggle Others Mute
-            if event.type == .keyDown && flags.contains([.command, .shift]) && chars.lowercased() == "m" {
-                self.toggleOthersMute()
-                return true
-            }
-
-            // ⌘⇧G: Toggle Ghost Mode (Share view with other person)
-            if event.type == .keyDown && flags.contains([.command, .shift]) && chars.lowercased() == "g" {
-                self.toggleGhostMode()
-                return true
-            }
-
-            // ⌘M: Toggle Mic Mute (Me)
-            if event.type == .keyDown && flags.contains(.command) && chars.lowercased() == "m" {
-                self.toggleMute()
-                return true
-            }
-
-            // ⌘K: "What should I say?"
-            if event.type == .keyDown && flags.contains(.command) && chars.lowercased() == "k" {
-                self.requestAdvice()
-                return true
-            }
-
-            // ⌘Return: Start/Stop listening
-            if event.type == .keyDown && flags.contains(.command) && (chars == "\r" || chars == "\n") {
-                self.overlayController.model.toggleRecording()
                 return true
             }
 
@@ -205,8 +175,13 @@ class GhostTeachAppDelegate: NSObject, NSApplicationDelegate {
         NSEvent.addGlobalMonitorForEvents(matching: [.keyDown, .keyUp]) { event in
             _ = handleKey(event)
         }
+        // Menu titles follow the user's shortcuts
+        shortcutObserver = ShortcutStore.shared.$combos.dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.setupStatusBarMenu() }
+        }
 
         NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
+            if ShortcutStore.shared.recording != nil { return handleKey(event) ? nil : event }
             if let self, self.isEditingText(event), !event.modifierFlags.contains(.command) {
                 if event.keyCode == 48 { self.isTabPressed = false }
                 return event   // plain typing (incl. h/s/f) goes to the field
@@ -250,5 +225,40 @@ class GhostTeachAppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func requestAdvice() {
         overlayController.model.requestWhatShouldISay()
+    }
+
+    @objc func toggleListening() {
+        overlayController.model.toggleRecording()
+    }
+
+    @objc func openShortcutSettings() {
+        overlayController.showOverlay()
+        overlayController.model.openSettings()
+    }
+
+    /// Run the feature a shortcut is bound to
+    private func perform(_ action: ShortcutAction) {
+        let vm = overlayController.model
+        let hasAnswer = vm.selectedEntry?.answer != nil && vm.selectedEntry?.isLoading == false
+        switch action {
+        case .toggleListening: vm.toggleRecording()
+        case .assist: requestAdvice()
+        case .muteMe: toggleMute()
+        case .muteOthers: toggleOthersMute()
+        case .shorter: if hasAnswer { vm.refine("shorter") }
+        case .example: if hasAnswer { vm.refine("example") }
+        case .deeper: if hasAnswer { vm.refine("deeper") }
+        case .code: if hasAnswer { vm.refine("code") }
+        case .followUp: if hasAnswer { vm.prepFollowUp() }
+        case .recap: vm.recap()
+        case .previousAnswer: vm.selectPrevious()
+        case .nextAnswer: vm.selectNext()
+        case .copyAnswer: vm.copySelectedAnswer()
+        case .toggleOverlay: toggleOverlay()
+        case .hideShowAnswers: vm.toggleCollapsed()
+        case .focusMode: toggleFocusMode()
+        case .shareView: toggleGhostMode()
+        case .switchLayout: vm.setCompactStyle(!vm.isCompactStyle)
+        }
     }
 }

@@ -325,7 +325,7 @@ public class WhisperTranscriptionEngine {
         ("\\bc\\s?(?:sharp|hash)\\b", "C#"),
         ("(?<![.\\w])net\\s?(?:core|court|currency|cor)\\b", ".NET Core"),
         ("\\b(?:jithub|git\\s?hub)\\b", "GitHub"),
-        ("\\b(?:vux|vuix|vuexx|vue\\s?ex|viewx)\\b", "Vuex"),
+        ("\\b(?:vux|vuix|vuexx|vue\\s?ex|viewx|vooks|vuks|vueks|vucks|vooex)\\b", "Vuex"),
         ("\\b(?:views?|ux|vue)(?=\\s+(?:for state|to pinia|store\\b))", "Vuex"),     // "with view for state management"
         ("(?<=\\.NET Core and )c\\b|(?<=\\.NET and )c\\b", "C#"),
         ("\\bgraph\\s?qls\\b", "GraphQL"),

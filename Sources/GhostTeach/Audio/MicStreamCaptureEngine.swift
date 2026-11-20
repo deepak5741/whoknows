@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import CoreAudio
 
 // ─────────────────────────────────────────────
 // Stream 1: "Me" (Host Microphone)
@@ -22,6 +23,10 @@ public class MicStreamCaptureEngine: NSObject {
 
     private var configObserver: NSObjectProtocol?
     private var restartWork: DispatchWorkItem?
+    /// What we started with — a config change that leaves these the same is ignored
+    private var startedAt = Date.distantPast
+    private var startedInputDevice: AudioObjectID = 0
+    private var startedHWFormat: (Double, UInt32) = (0, 0)
     private var lastLevelSent = Date.distantPast
 
     // Callbacks
@@ -87,6 +92,10 @@ public class MicStreamCaptureEngine: NSObject {
 
         audioEngine.prepare()
         try audioEngine.start()
+        startedAt = Date()
+        startedInputDevice = Self.defaultInputDevice()
+        let hw = inputNode.inputFormat(forBus: 0)
+        startedHWFormat = (hw.sampleRate, hw.channelCount)
         isCapturing = true
         print("🎙️ MicStreamCaptureEngine running.")
     }
@@ -104,13 +113,35 @@ public class MicStreamCaptureEngine: NSObject {
         print("🛑 MicStreamCaptureEngine stopped.")
     }
 
+    private static func defaultInputDevice() -> AudioObjectID {
+        var id = AudioObjectID(0)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
+                                              mScope: kAudioObjectPropertyScopeGlobal,
+                                              mElement: kAudioObjectPropertyElementMain)
+        AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &id)
+        return id
+    }
+
     /// Hardware changed (device switch, Bluetooth HFP/A2DP, sample rate). Rebuild the engine.
     private func scheduleRestart() {
         guard isCapturing else { return }
         restartWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.isCapturing else { return }
-            print("🔁 Mic configuration changed — restarting mic capture.")
+            // Other audio objects (our own system-audio tap, Meet, the OS) changing nearby
+            // also fire this. If the mic itself is the same, just make sure the engine runs —
+            // rebuilding + re-enabling voice processing here caused an endless restart loop
+            // with the system-audio tap.
+            let hw = self.audioEngine.inputNode.inputFormat(forBus: 0)
+            let sameDevice = Self.defaultInputDevice() == self.startedInputDevice
+            let sameFormat = hw.sampleRate == self.startedHWFormat.0 && hw.channelCount == self.startedHWFormat.1
+            if sameDevice && (sameFormat || Date().timeIntervalSince(self.startedAt) < 2) {
+                if !self.audioEngine.isRunning {
+                    do { try self.audioEngine.start(); return } catch { /* fall through to a full rebuild */ }
+                } else { return }
+            }
+            print("🔁 Mic device or format changed — restarting mic capture.")
             self.stop()
             self.audioEngine = AVAudioEngine()   // voice processing needs a fresh engine
             do {

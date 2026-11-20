@@ -337,7 +337,7 @@ struct HeaderBar: View {
             statusChip
             Spacer(minLength: 4)
             IconButton(systemName: vm.isRecording ? "stop.fill" : "mic.fill",
-                       help: vm.isRecording ? "Stop listening (⌘↵)" : "Start listening (⌘↵)",
+                       help: keyHelp(vm.isRecording ? "Stop listening" : "Start listening", .toggleListening),
                        tint: vm.isRecording ? Color(hex: 0xEF4444) : nil) { vm.toggleRecording() }
             IconButton(systemName: vm.isDarkTheme ? "sun.max" : "moon",
                        help: vm.isDarkTheme ? "Switch to light mode" : "Switch to dark mode") { vm.toggleTheme() }
@@ -354,7 +354,7 @@ struct HeaderBar: View {
             }
             IconButton(systemName: "arrow.down.right.and.arrow.up.left", help: "Compact layout") { vm.setCompactStyle(true) }
             IconButton(systemName: "minus", help: "Collapse to pill") { vm.toggleCollapsed() }
-            IconButton(systemName: "xmark", help: "Hide overlay (⌘\\)") { vm.close() }
+            IconButton(systemName: "xmark", help: keyHelp("Hide overlay", .toggleOverlay)) { vm.close() }
         }
         .padding(.leading, 12)
         .padding(.trailing, 8)
@@ -448,14 +448,14 @@ struct EmptyStateView: View {
                     Image(systemName: "waveform").font(.system(size: 22, weight: .medium)).foregroundColor(t.accent)
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Listening to the call").font(.system(size: 19, weight: .semibold)).foregroundColor(t.text)
-                        Text("When you're asked something, press ⌘K or type the question below.")
+                        Text("When you're asked something, press \(keyLabel(.assist).isEmpty ? "Assist" : keyLabel(.assist)) or type the question below.")
                             .font(.system(size: 13.5)).foregroundColor(t.text2).fixedSize(horizontal: false, vertical: true)
                     }
                     Button { vm.requestWhatShouldISay() } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "sparkles")
                             Text("What should I say?")
-                            Text("⌘K").font(.system(size: 11, design: .monospaced)).opacity(0.7)
+                            Text(keyLabel(.assist)).font(.system(size: 11, design: .monospaced)).opacity(0.7)
                         }
                     }
                     .buttonStyle(PrimaryButtonStyle(useAccent: true))
@@ -473,7 +473,7 @@ struct EmptyStateView: View {
                         HStack(spacing: 8) {
                             Image(systemName: "mic.fill")
                             Text("Start listening")
-                            Text("⌘↵").font(.system(size: 11, design: .monospaced)).opacity(0.6)
+                            Text(keyLabel(.toggleListening)).font(.system(size: 11, design: .monospaced)).opacity(0.6)
                         }
                         .frame(maxWidth: .infinity)
                     }
@@ -527,6 +527,7 @@ struct QuestionHeader: View {
     let entry: QAEntry
     let xwide: Bool
     @Environment(\.wk) private var t
+    @ObservedObject private var keys = ShortcutStore.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -542,10 +543,8 @@ struct QuestionHeader: View {
                         .frame(height: 26)
                         .background(RoundedRectangle(cornerRadius: 6).fill(t.chip))
                 }
-                navButton("chevron.left", "Previous question (⌘[)", enabled: vm.selectedIndex > 0) { vm.selectPrevious() }
-                    .keyboardShortcut("[", modifiers: .command)
-                navButton("chevron.right", "Next question (⌘])", enabled: !vm.isOnLatest) { vm.selectNext() }
-                    .keyboardShortcut("]", modifiers: .command)
+                navButton("chevron.left", keys.help("Previous answer", .previousAnswer), enabled: vm.selectedIndex > 0) { vm.selectPrevious() }
+                navButton("chevron.right", keys.help("Next answer", .nextAnswer), enabled: !vm.isOnLatest) { vm.selectNext() }
             }
             if vm.qaHistory.count > 1 && vm.qaHistory.count <= 24 {
                 HStack(spacing: 4) {
@@ -739,18 +738,19 @@ struct ActionRow: View {
     let disabled: Bool
     @Environment(\.wk) private var t
 
-    private let actions: [(String, String, KeyEquivalent)] = [
-        ("Shorter", "shorter", "1"), ("Example", "example", "2"),
-        ("Go deeper", "deeper", "3"), ("Show code", "code", "4")
+    @ObservedObject private var keys = ShortcutStore.shared
+    private let actions: [(String, String, ShortcutAction)] = [
+        ("Shorter", "shorter", .shorter), ("Example", "example", .example),
+        ("Go deeper", "deeper", .deeper), ("Show code", "code", .code)
     ]
 
     var body: some View {
         HStack(spacing: 6) {
-            ForEach(actions, id: \.1) { label, key, shortcut in
+            ForEach(actions, id: \.1) { label, key, action in
                 Button { vm.refine(key) } label: {
                     VStack(spacing: 1) {
                         Text(label).font(.system(size: 12, weight: .medium)).foregroundColor(t.text)
-                        KeyHint(text: "⌘\(shortcut.character)")
+                        if !keys.label(action).isEmpty { KeyHint(text: keys.label(action)) }
                     }
                     .frame(maxWidth: .infinity)
                     .frame(height: 42)
@@ -759,7 +759,6 @@ struct ActionRow: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .keyboardShortcut(shortcut, modifiers: .command)
                 .disabled(disabled)
                 .opacity(disabled ? 0.5 : 1)
             }
@@ -777,7 +776,7 @@ struct InputBar: View {
         VStack(spacing: 0) {
             Rectangle().fill(t.divider).frame(height: 1)
             HStack(spacing: 8) {
-                TextField("Ask anything, or press ⌘K", text: $vm.userInputText)
+                TextField(keyLabel(.assist).isEmpty ? "Ask anything" : "Ask anything, or press \(keyLabel(.assist))", text: $vm.userInputText)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13.5))
                     .foregroundColor(t.text)
@@ -792,7 +791,7 @@ struct InputBar: View {
                         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(t.accent))
                 }
                 .buttonStyle(.plain)
-                .help(vm.userInputText.isEmpty ? "What should I say? (⌘K)" : "Send")
+                .help(vm.userInputText.isEmpty ? keyHelp("What should I say?", .assist) : "Send")
                 .accessibilityLabel(vm.userInputText.isEmpty ? "What should I say" : "Send")
             }
             .padding(.leading, 14)
@@ -898,9 +897,9 @@ struct HistoryScreen: View {
             }
             Rectangle().fill(t.divider).frame(height: 1)
             HStack(spacing: 14) {
-                KeyHint(text: "⌘[ previous")
-                KeyHint(text: "⌘] next")
-                KeyHint(text: "⌘K ask")
+                KeyHint(text: "\(keyLabel(.previousAnswer)) previous")
+                KeyHint(text: "\(keyLabel(.nextAnswer)) next")
+                KeyHint(text: "\(keyLabel(.assist)) ask")
                 Spacer()
             }
             .padding(.horizontal, 16).frame(height: 36)
@@ -934,11 +933,11 @@ struct SettingsScreen: View {
                 LazyVGrid(columns: grid, alignment: .leading, spacing: 14) {
                     aiKey
                     techTerms
+                    shortcuts
                     appearance
                     answers
                     audio
                     privacy
-                    shortcuts
                 }
                 .padding(16)
             }
@@ -996,7 +995,7 @@ struct SettingsScreen: View {
                 }
                 Slider(value: $vm.transparencyPercent, in: 0...95, step: 1).tint(t.accent)
             }
-            row("Focus mode (solid, ⌥F)") {
+            row(keyHelp("Focus mode (solid)", .focusMode)) {
                 Toggle("", isOn: Binding(get: { vm.isFocusMode }, set: { _ in vm.toggleFocusMode() }))
                     .toggleStyle(.switch).labelsHidden().tint(t.accent)
             }
@@ -1069,12 +1068,12 @@ struct SettingsScreen: View {
 
     private var audio: some View {
         card("Audio") {
-            row("Transcribe me (⌘M)") {
+            row(keyHelp("Transcribe me", .muteMe)) {
                 LevelMeter(label: "You", level: vm.micLevel, muted: vm.isMuted)
                 Toggle("", isOn: Binding(get: { !vm.isMuted }, set: { _ in vm.toggleMute() }))
                     .toggleStyle(.switch).labelsHidden().tint(t.accent)
             }
-            row("Transcribe them (⌘⇧M)") {
+            row(keyHelp("Transcribe them", .muteOthers)) {
                 LevelMeter(label: "Them", level: vm.systemAudioLevel, muted: vm.isOthersMuted)
                 Toggle("", isOn: Binding(get: { !vm.isOthersMuted }, set: { _ in vm.toggleOthersMute() }))
                     .toggleStyle(.switch).labelsHidden().tint(t.accent)
@@ -1092,7 +1091,7 @@ struct SettingsScreen: View {
 
     private var privacy: some View {
         card("Screen sharing") {
-            row("Hide this window from screen sharing (⌘⇧G)") {
+            row(keyHelp("Hide this window from screen sharing", .shareView)) {
                 Toggle("", isOn: Binding(get: { vm.isGhostMode }, set: { _ in vm.toggleGhostMode() }))
                     .toggleStyle(.switch).labelsHidden().tint(t.accent)
             }
@@ -1100,21 +1099,78 @@ struct SettingsScreen: View {
     }
 
     private var shortcuts: some View {
-        card("Shortcuts") {
-            ForEach([
-                ("Start / stop listening", "⌘↵"), ("What should I say?", "⌘K"),
-                ("Previous / next question", "⌘[  ⌘]"), ("Shorter · Example · Deeper · Code", "⌘1–4"),
-                ("Show / hide overlay", "⌘\\"), ("Focus mode", "⌥F")
-            ], id: \.0) { label, keys in
-                row(label) {
-                    Text(keys)
-                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                        .foregroundColor(t.text)
-                        .padding(.horizontal, 7).frame(height: 22)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(t.chip))
+        card("Keyboard shortcuts") {
+            ShortcutEditor(focusWindow: { vm.onFocusWindow?() })
+        }
+    }
+}
+
+/// Settings list of every feature with a click-to-record shortcut field
+@available(macOS 14.2, *)
+struct ShortcutEditor: View {
+    var focusWindow: () -> Void = {}
+    @ObservedObject private var store = ShortcutStore.shared
+    @Environment(\.wk) private var t
+
+    private let groups = ["Call", "Answers", "Window"]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Click a shortcut, then press the new keys (use ⌘, ⌥ or ⌃). Esc cancels, Delete removes it. They work in any app while Who Knows is running.")
+                .font(.system(size: 12)).foregroundColor(t.text2)
+                .fixedSize(horizontal: false, vertical: true)
+            ForEach(groups, id: \.self) { group in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(group.uppercased())
+                        .font(.system(size: 10.5, weight: .semibold)).tracking(0.6).foregroundColor(t.text3)
+                    ForEach(ShortcutAction.allCases.filter { $0.group == group }) { action in
+                        HStack(spacing: 8) {
+                            Text(action.title).font(.system(size: 12.5)).foregroundColor(t.text2)
+                            Spacer(minLength: 8)
+                            recorder(action)
+                            Button { store.reset(action) } label: {
+                                Image(systemName: "arrow.uturn.backward").font(.system(size: 10.5))
+                                    .foregroundColor(t.text3).frame(width: 18, height: 22)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Reset to default\(action.defaultCombo.map { " (\($0.display))" } ?? " (none)")")
+                            .opacity(store.isDefault(action) ? 0 : 1)
+                            .disabled(store.isDefault(action))
+                        }
+                    }
                 }
             }
+            if let notice = store.notice {
+                Text(notice).font(.system(size: 11.5)).foregroundColor(t.warn)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button("Reset all to defaults") { store.resetAll() }
+                .buttonStyle(.plain)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(t.accent)
         }
+        .onDisappear { store.recording = nil }
+    }
+
+    private func recorder(_ action: ShortcutAction) -> some View {
+        let isRecording = store.recording == action
+        let label = isRecording ? "Press keys…" : (store.combo(for: action)?.display ?? "Not set")
+        return Button {
+            store.notice = nil
+            store.recording = isRecording ? nil : action
+            if !isRecording { focusWindow() }
+        } label: {
+            Text(label)
+                .font(.system(size: 11.5, weight: .medium, design: isRecording ? .default : .monospaced))
+                .foregroundColor(isRecording ? t.onAccent : (store.combo(for: action) == nil ? t.text3 : t.text))
+                .padding(.horizontal, 8)
+                .frame(minWidth: 84, minHeight: 24)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(isRecording ? t.accent : t.chip))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(t.border, lineWidth: 1))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(isRecording ? "Press the new keys · Esc cancels · Delete removes" : "Click to change")
     }
 }
 
@@ -1143,7 +1199,7 @@ struct CollapsedPill: View {
             Button { vm.toggleCollapsed() } label: {
                 HStack(spacing: 6) {
                     Text("Open").font(.system(size: 12.5, weight: .semibold))
-                    Text("⌘\\").font(.system(size: 10.5, design: .monospaced)).opacity(0.7)
+                    Text(keyLabel(.toggleOverlay)).font(.system(size: 10.5, design: .monospaced)).opacity(0.7)
                 }
                 .foregroundColor(t.onAccent)
                 .padding(.horizontal, 14)

@@ -126,6 +126,8 @@ class OverlayWindowController {
 
         panel.orderFrontRegardless()
         if let path = ProcessInfo.processInfo.environment["WK_SNAPSHOT"] { snapshot(to: path) }
+        // Dev only: WK_AUTOSTART=1 starts listening on launch (audio pipeline checks)
+        if ProcessInfo.processInfo.environment["WK_AUTOSTART"] == "1" { viewModel.startSession() }
     }
 
     /// Dev only: WK_SNAPSHOT=/path/prefix renders sample states to PNGs for UI review
@@ -190,7 +192,19 @@ class OverlayWindowController {
             ("compact", {}),
             ("compact-light", { self.viewModel.isDarkTheme = false }),
             ("compact-hidden", { self.viewModel.isDarkTheme = true; self.viewModel.toggleCollapsed() }),
-            ("settings", { self.viewModel.openSettings(); self.viewModel.apiKeyDraft = "AIzaSyExampleKey123"; self.viewModel.apiKeyStatus = "Saved and verified" }),
+            ("shortcuts", {
+                // Render the shortcut editor on its own (it sits at the bottom of Settings)
+                ShortcutStore.shared.recording = .code
+                let view = ShortcutEditor().environment(\.wk, WKTheme.dark)
+                    .padding(16).frame(width: 520).background(Color(white: 0.11))
+                let r = ImageRenderer(content: view)
+                r.scale = 2
+                if let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(prefix)-shortcut-editor.png"))
+                }
+                ShortcutStore.shared.recording = nil
+            }),
+            ("settings", { ShortcutStore.shared.recording = nil; self.viewModel.openSettings(); self.viewModel.apiKeyDraft = "AIzaSyExampleKey123"; self.viewModel.apiKeyStatus = "Saved and verified" }),
         ]
         func run(_ i: Int) {
             guard i < shots.count else { NSApp.terminate(nil); return }

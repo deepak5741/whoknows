@@ -8,6 +8,7 @@ import AppKit
 @main
 struct WhoKnowsApp {
     static func main() {
+        setvbuf(stdout, nil, _IOLBF, 0)   // line-buffered logs, also when piped to a file
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--selftest"), i + 1 < args.count {
             SelfTest.run(path: args[i + 1])
@@ -18,6 +19,9 @@ struct WhoKnowsApp {
                 print(WhisperTranscriptionEngine.fixTerms(line, vocabulary: WhisperTranscriptionEngine.vocabulary))
             }
             exit(0)
+        }
+        if args.contains("--shortcut-test") {
+            MainActor.assumeIsolated { SelfTest.shortcutTest() }
         }
         if args.contains("--transcript-test") {
             MainActor.assumeIsolated { SelfTest.transcriptTest() }

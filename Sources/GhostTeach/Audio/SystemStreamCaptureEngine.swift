@@ -39,6 +39,9 @@ public class SystemStreamCaptureEngine {
     private var listenersInstalled = false
     private var listenerDeviceID: AudioObjectID = 0
     private var restartWorkItem: DispatchWorkItem?
+    /// Output device + rate at the last start — notifications that leave them unchanged are ignored
+    private var startedOutputRate: Double = 0
+    private var startedAt = Date.distantPast
     private let listenerQueue = DispatchQueue(label: "com.whoknows.systemaudio.listeners")
     private var defaultOutputAddress = AudioObjectPropertyAddress(
         mSelector: kAudioHardwarePropertyDefaultOutputDevice,
@@ -167,6 +170,8 @@ public class SystemStreamCaptureEngine {
             throw Self.error(Int(startErr), "Failed to start audio device")
         }
 
+        startedOutputRate = Self.nominalSampleRate(outputDeviceID) ?? 0
+        startedAt = Date()
         installListenersIfNeeded()
         print("🔊 SystemStreamCaptureEngine running (Core Audio Process Tap).")
     }
@@ -296,6 +301,12 @@ public class SystemStreamCaptureEngine {
             self.restartWorkItem?.cancel()
             let work = DispatchWorkItem { [weak self] in
                 guard let self, self.isCapturing else { return }
+                // Ignore echoes of our own start and changes that didn't change anything
+                // (the mic's voice processing pokes the output device too)
+                let device = (try? Self.defaultOutputDevice()) ?? self.outputDeviceID
+                let rate = Self.nominalSampleRate(device) ?? self.startedOutputRate
+                if device == self.outputDeviceID &&
+                   (rate == self.startedOutputRate || Date().timeIntervalSince(self.startedAt) < 2) { return }
                 print("🔁 Output device or sample rate changed — restarting system audio tap.")
                 self.stop()
                 do {

@@ -240,6 +240,8 @@ public class OverlayViewModel: ObservableObject {
     // • Results from a previous session are ignored.
 
     var sessionStartedAt = Date.distantPast
+    /// Dev only: WK_LOG_TRANSCRIPT=1 prints final transcripts
+    private static let logTranscripts = ProcessInfo.processInfo.environment["WK_LOG_TRANSCRIPT"] == "1"
 
     /// Last words of the speaker's current turn, given to Whisper as context
     private func whisperPrompt(for speaker: String) -> String? {
@@ -265,6 +267,7 @@ public class OverlayViewModel: ObservableObject {
     }
 
     func applyTranscript(_ r: WhisperTranscriptionEngine.Result) {
+        if Self.logTranscripts, r.isFinal { print("📝 \(r.speaker): \(r.text)") }
         guard r.timestamp >= sessionStartedAt else { return }   // stale result from an older session
         let text = r.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let now = Date()

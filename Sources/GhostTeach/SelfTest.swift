@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import AppKit
 
 // ─────────────────────────────────────────────
 // Dev self-test:  WhoKnows --selftest <file.wav>
@@ -113,5 +114,57 @@ enum SelfTest {
         r("Others", e, "Okay, and how did you measure success?", final: true)
         dump("After ⌘K + new question (expect old blocks sealed, NEW open Them block)")
         exit(0)
+    }
+}
+
+extension SelfTest {
+    /// WhoKnows --shortcut-test: records, conflicts, matching and persistence of shortcuts
+    @MainActor static func shortcutTest() -> Never {
+        let store = ShortcutStore.shared
+        store.resetAll()
+        func key(_ code: UInt16, _ chars: String, _ mods: NSEvent.ModifierFlags) -> NSEvent {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: 0, windowNumber: 0,
+                             context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!
+        }
+        var ok = true
+        func check(_ label: String, _ cond: Bool) { print((cond ? "PASS " : "FAIL ") + label); ok = ok && cond }
+
+        check("default ⌘4 → code", store.action(for: key(21, "4", .command)) == .code)
+        check("⌘⇧4 is not ⌘4", store.action(for: key(21, "4", [.command, .shift])) == nil)
+        // Record ⌃⌥C for code
+        store.recording = .code
+        _ = store.capture(key(8, "c", [.control, .option]))
+        check("recorded ⌃⌥C for code", store.label(.code) == "⌃⌥C" && store.recording == nil)
+        check("⌃⌥C fires code", store.action(for: key(8, "c", [.control, .option])) == .code)
+        check("old ⌘4 no longer fires", store.action(for: key(21, "4", .command)) == nil)
+        // Plain letter rejected
+        store.recording = .recap
+        _ = store.capture(key(15, "r", []))
+        check("plain R rejected, still recording", store.recording == .recap && store.combo(for: .recap) == nil)
+        // Conflict: give recap ⌘K (assist's) → assist loses it
+        _ = store.capture(key(40, "k", .command))
+        check("⌘K moved to recap", store.action(for: key(40, "k", .command)) == .recap && store.combo(for: .assist) == nil)
+        print("  notice: \(store.notice ?? "-")")
+        // Delete clears
+        store.recording = .example
+        _ = store.capture(key(51, "\u{7f}", []))
+        check("Delete removes example shortcut", store.combo(for: .example) == nil)
+        // Esc cancels
+        store.recording = .deeper
+        _ = store.capture(key(53, "\u{1b}", []))
+        check("Esc keeps ⌘3 for deeper", store.label(.deeper) == "⌘3" && store.recording == nil)
+        // F-key without modifiers allowed
+        store.recording = .copyAnswer
+        _ = store.capture(key(96, "\u{F708}", []))
+        check("F5 for copy answer", store.label(.copyAnswer) == "F5")
+        // Persistence round-trip
+        let saved = UserDefaults.standard.data(forKey: "wk.shortcuts")
+        check("saved to UserDefaults", saved != nil)
+        store.reset(.assist)
+        check("reset assist → ⌘K back, recap loses it", store.label(.assist) == "⌘K" && store.combo(for: .recap) == nil)
+        store.resetAll()
+        check("reset all → ⌘4 code again", store.label(.code) == "⌘4" && store.label(.example) == "⌘2")
+        print(ok ? "ALL PASS" : "SOME FAILED")
+        exit(ok ? 0 : 1)
     }
 }

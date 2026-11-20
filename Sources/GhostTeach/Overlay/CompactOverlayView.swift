@@ -53,6 +53,7 @@ struct CompactOverlay: View {
 struct ControlBar: View {
     @ObservedObject var vm: OverlayViewModel
     @Environment(\.wk) private var t
+    @ObservedObject private var keys = ShortcutStore.shared
 
     var body: some View {
         HStack(spacing: 6) {
@@ -101,7 +102,7 @@ struct ControlBar: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .help(vm.isMuted ? "Unmute my microphone" : "Mute my microphone, ⌘M (the meeting is still transcribed)")
+                .help(vm.isMuted ? "Unmute my microphone" : keys.help("Mute my microphone — the meeting is still transcribed", .muteMe))
 
                 // Stop listening completely
                 Button { vm.stopSession() } label: {
@@ -116,7 +117,7 @@ struct ControlBar: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .help("Stop listening (⌘↵)")
+                .help(keys.help("Stop listening", .toggleListening))
                 .accessibilityLabel("Stop listening")
             } else {
                 Button { vm.startSession() } label: {
@@ -131,7 +132,7 @@ struct ControlBar: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .help("Start listening (⌘↵)")
+                .help(keys.help("Start listening", .toggleListening))
                 .accessibilityLabel("Start listening")
             }
         }
@@ -149,6 +150,7 @@ struct ControlBar: View {
 struct GlassAnswerPanel: View {
     @ObservedObject var vm: OverlayViewModel
     @Environment(\.wk) private var t
+    @ObservedObject private var keys = ShortcutStore.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -189,17 +191,15 @@ struct GlassAnswerPanel: View {
             if vm.qaHistory.count > 1 {
                 Text("\(vm.selectedIndex + 1)/\(vm.qaHistory.count)")
                     .font(.system(size: 11, design: .monospaced)).foregroundColor(t.text3)
-                smallIcon("chevron.left", "Previous question (⌘[)") { vm.selectPrevious() }
-                    .keyboardShortcut("[", modifiers: .command)
+                smallIcon("chevron.left", keys.help("Previous answer", .previousAnswer)) { vm.selectPrevious() }
                     .disabled(vm.selectedIndex == 0)
-                smallIcon("chevron.right", "Next question (⌘])") { vm.selectNext() }
-                    .keyboardShortcut("]", modifiers: .command)
+                smallIcon("chevron.right", keys.help("Next answer", .nextAnswer)) { vm.selectNext() }
                     .disabled(vm.isOnLatest)
             }
             smallIcon(vm.isDarkTheme ? "sun.max" : "moon", "Switch theme") { vm.toggleTheme() }
             smallIcon("arrow.up.left.and.arrow.down.right", "Full layout") { vm.setCompactStyle(false) }
             smallIcon("gearshape", "Settings") { vm.openSettings() }
-            smallIcon("xmark", "Hide overlay (⌘\\)") { vm.close() }
+            smallIcon("xmark", keyHelp("Hide overlay", .toggleOverlay)) { vm.close() }
         }
         .padding(.horizontal, 12)
         .padding(.top, 9)
@@ -241,7 +241,7 @@ struct GlassAnswerPanel: View {
                     Text(vm.isRecording ? "Listening to the call" : "Ready when your call starts")
                         .font(.system(size: 15, weight: .semibold)).foregroundColor(t.text)
                     if !vm.isRecording {
-                        Text("Press ⌘↵ or the mic in the bar to start listening.")
+                        Text(keyLabel(.toggleListening).isEmpty ? "Press Start in the bar to start listening." : "Press \(keyLabel(.toggleListening)) or Start in the bar to start listening.")
                             .font(.system(size: 13)).foregroundColor(t.text2)
                     }
                 }
@@ -374,7 +374,7 @@ struct LiveRoundView: View {
                 SectionLabel(text: "Live transcript")
                 Spacer(minLength: 4)
                 if !pieces.isEmpty {
-                    Text("⌘K sends this to AI").font(.system(size: 10.5)).foregroundColor(t.text3)
+                    Text(keyLabel(.assist).isEmpty ? "Assist sends this to AI" : "\(keyLabel(.assist)) sends this to AI").font(.system(size: 10.5)).foregroundColor(t.text3)
                 }
             }
             if pieces.isEmpty {
@@ -431,6 +431,7 @@ struct LiveRoundView: View {
 struct QuickActions: View {
     @ObservedObject var vm: OverlayViewModel
     @Environment(\.wk) private var t
+    @ObservedObject private var keys = ShortcutStore.shared
 
     var body: some View {
         let busy = vm.selectedEntry?.isLoading ?? false
@@ -443,26 +444,23 @@ struct QuickActions: View {
 
     private func row(full: Bool, busy: Bool, hasAnswer: Bool) -> some View {
         HStack(spacing: 6) {
-            action("sparkles", "Assist", help: "What should I say? (⌘K)") { vm.requestWhatShouldISay() }
+            action("sparkles", "Assist", help: keys.help("What should I say?", .assist)) { vm.requestWhatShouldISay() }
             dot
-            action("text.bubble", "Follow-up", help: "Prep the likely follow-up") { vm.prepFollowUp() }
+            action("text.bubble", "Follow-up", help: keys.help("Prep the likely follow-up", .followUp)) { vm.prepFollowUp() }
                 .disabled(!hasAnswer || busy)
             dot
-            action("arrow.down.right.and.arrow.up.left", "Shorter", help: "Shorter (⌘1)") { vm.refine("shorter") }
-                .keyboardShortcut("1", modifiers: .command)
+            action("arrow.down.right.and.arrow.up.left", "Shorter", help: keys.help("Shorter", .shorter)) { vm.refine("shorter") }
                 .disabled(!hasAnswer || busy)
             if full {
                 dot
-                action("lightbulb", "Example", help: "With an example (⌘2)") { vm.refine("example") }
-                    .keyboardShortcut("2", modifiers: .command)
+                action("lightbulb", "Example", help: keys.help("With an example", .example)) { vm.refine("example") }
                     .disabled(!hasAnswer || busy)
                 dot
-                action("chevron.left.forwardslash.chevron.right", "Code", help: "Show code (⌘4)") { vm.refine("code") }
-                    .keyboardShortcut("4", modifiers: .command)
+                action("chevron.left.forwardslash.chevron.right", "Code", help: keys.help("Show code", .code)) { vm.refine("code") }
                     .disabled(!hasAnswer || busy)
             }
             dot
-            action("arrow.triangle.2.circlepath", "Recap", help: "Recap the call so far") { vm.recap() }
+            action("arrow.triangle.2.circlepath", "Recap", help: keys.help("Recap the call so far", .recap)) { vm.recap() }
             Spacer(minLength: 0)
         }
     }
@@ -521,8 +519,8 @@ struct CompactInput: View {
                     .focused($focused)
                     .onSubmit { vm.submitCustomQuery() }
                     .accessibilityLabel("Ask Who Knows")
-                if vm.userInputText.isEmpty {
-                    keycap("⌘"); keycap("K")
+                if vm.userInputText.isEmpty, !keyLabel(.assist).isEmpty {
+                    keycap(keyLabel(.assist))
                     Text("for Assist").font(.system(size: 12)).foregroundColor(t.text3).fixedSize()
                 }
             }
@@ -571,7 +569,7 @@ struct CompactInput: View {
                         .background(Circle().fill(bubbleBlue))
                 }
                 .buttonStyle(.plain)
-                .help(vm.userInputText.isEmpty ? "What should I say? (⌘K)" : "Send")
+                .help(vm.userInputText.isEmpty ? keyHelp("What should I say?", .assist) : "Send")
                 .accessibilityLabel("Send")
             }
         }
@@ -589,6 +587,7 @@ struct CompactInput: View {
         Text(s)
             .font(.system(size: 10.5, weight: .medium))
             .foregroundColor(t.text2)
+            .padding(.horizontal, 4)
             .frame(minWidth: 18, minHeight: 18)
             .background(RoundedRectangle(cornerRadius: 4).stroke(t.isDark ? Color.white.opacity(0.2) : Color.black.opacity(0.15), lineWidth: 1))
     }
