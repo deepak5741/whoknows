@@ -156,6 +156,34 @@ class OverlayWindowController {
                 vm.selectedIndex = 0
                 for i in vm.dialogueList.indices { vm.dialogueList[i].isOpen = false }   // what Assist does
             }),
+            ("code", {
+                let code = """
+                import { ref } from 'vue';
+
+                function debounce(fn, delay) {
+                  let timeoutId = null;
+                  return (...args) => {
+                    clearTimeout(timeoutId);
+                    timeoutId = setTimeout(() => fn(...args), delay);
+                  };
+                }
+
+                export default {
+                  setup() {
+                    const query = ref('');
+                    const search = debounce(q => fetch(`/api/search?q=${encodeURIComponent(q)}`), 500);
+                    const onInput = e => { query.value = e.target.value; search(query.value); };
+                    return { query, onInput };
+                  }
+                };
+                """
+                let a = AnswerModel(sayThis: "I'd write a small debounce helper with a closure-held timer and call it from the input handler.",
+                                    keyPoints: ["Timer. Each call clears the pending timeout and starts a new one.",
+                                                "Complexity. O(1) time and space per call."],
+                                    likelyFollowUp: "How would you add a leading-edge option?", code: code, codeLanguage: "javascript")
+                vm.qaHistory = [QAEntry(question: "Debounce in Vue", sessionTime: "05:01", answer: a, isLoading: false)]
+                vm.selectedIndex = 0
+            }),
             ("compact", {}),
             ("compact-light", { self.viewModel.isDarkTheme = false }),
             ("compact-hidden", { self.viewModel.isDarkTheme = true; self.viewModel.toggleCollapsed() }),

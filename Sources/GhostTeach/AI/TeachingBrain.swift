@@ -7,11 +7,17 @@ public struct AnswerModel: Equatable {
     public var sayThis: String
     public var keyPoints: [String]
     public var likelyFollowUp: String
+    /// Full code solution (empty when the answer has no code)
+    public var code: String
+    public var codeLanguage: String
 
-    public init(sayThis: String, keyPoints: [String] = [], likelyFollowUp: String = "") {
+    public init(sayThis: String, keyPoints: [String] = [], likelyFollowUp: String = "",
+                code: String = "", codeLanguage: String = "") {
         self.sayThis = sayThis
         self.keyPoints = keyPoints
         self.likelyFollowUp = likelyFollowUp
+        self.code = code
+        self.codeLanguage = codeLanguage
     }
 }
 
@@ -35,8 +41,12 @@ public class TeachingBrain {
         "1-sentence key point covering scale/storage/mechanics.",
         "1-sentence key point covering trade-offs/edge cases."
       ],
-      "likelyFollowUp": "The most probable next question the interviewer or student will ask."
+      "likelyFollowUp": "The most probable next question the interviewer or student will ask.",
+      "code": "Optional. The COMPLETE code when code is asked for, as one string with \\n line breaks. Empty string otherwise.",
+      "language": "Optional. Language of the code, e.g. javascript, typescript, csharp, python, sql."
     }
+    If the question asks to write, implement, fix or show code, ALWAYS fill "code" with a complete, working solution
+    (never a fragment, never "..." placeholders, no markdown fences) and keep keyPoints for how it works and its complexity.
     Be direct, concise, and structured. No conversational intro or outro. Output raw valid JSON only.
     """
 
@@ -153,7 +163,9 @@ public class TeachingBrain {
                 return true
             }
             _ = launch()
-            group.addTask { try? await Task.sleep(nanoseconds: 3_500_000_000); return .hedge }
+            // Code answers are long, so give the first model more time before racing another
+            let hedgeAfter: UInt64 = refinement == "code" ? 9_000_000_000 : 3_500_000_000
+            group.addTask { try? await Task.sleep(nanoseconds: hedgeAfter); return .hedge }
 
             for await outcome in group {
                 switch outcome {
@@ -179,7 +191,7 @@ public class TeachingBrain {
         case "shorter": return "Make the answer much shorter: one crisp sentence for sayThis and at most 2 key points."
         case "example": return "Ground the answer in one concrete, real-world example."
         case "deeper": return "Go deeper: more technical detail, trade-offs and edge cases."
-        case "code": return "Include a short code snippet or pseudo-code inside the key points."
+        case "code": return "Write the COMPLETE, working code that answers the question in the \"code\" field — the full solution with imports, function signatures and the main logic, ready to type out. Never truncate or use \"...\". Pick the language the conversation uses (default: the one the interviewer mentioned, else JavaScript/TypeScript). sayThis: 1-2 sentences explaining the approach out loud. keyPoints: how it works step by step, time/space complexity, one edge case. Do not put code inside keyPoints."
         default: return "Give the standard answer."
         }
     }
@@ -192,15 +204,15 @@ public class TeachingBrain {
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 20
+        request.timeoutInterval = refinement == "code" ? 40 : 20
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(geminiAPIKey, forHTTPHeaderField: "x-goog-api-key")
 
         let contextBlock = context.isEmpty ? "" : "Conversation so far:\n\(context)\n\n"
-        let promptText = "\(contextBlock)Question to answer: \"\(question)\"\nInstruction: \(refinementInstruction(refinement))\nSubject: \(currentSubject). Length: \(answerLength).\nReturn valid JSON with sayThis, keyPoints, likelyFollowUp."
+        let promptText = "\(contextBlock)Question to answer: \"\(question)\"\nInstruction: \(refinementInstruction(refinement))\nSubject: \(currentSubject). Length: \(answerLength).\nReturn valid JSON with sayThis, keyPoints, likelyFollowUp, code, language."
 
         var generationConfig: [String: Any] = [
-            "maxOutputTokens": 1024,
+            "maxOutputTokens": refinement == "code" ? 8192 : 2048,   // long code must not be cut off
             "temperature": 0.2,
             "response_mime_type": "application/json"
         ]
@@ -270,7 +282,13 @@ public class TeachingBrain {
             let points = obj["keyPoints"] as? [String] ?? []
             let followUp = obj["likelyFollowUp"] as? String ?? ""
             guard !say.isEmpty else { throw NSError(domain: "GeminiAPI", code: 4) }
-            return AnswerModel(sayThis: say, keyPoints: points, likelyFollowUp: followUp)
+            // Strip markdown fences if the model added them anyway
+            let code = (obj["code"] as? String ?? "")
+                .replacingOccurrences(of: "^\\s*```[A-Za-z0-9#+-]*\\s*\\n", with: "", options: .regularExpression)
+                .replacingOccurrences(of: "\\n?```\\s*$", with: "", options: .regularExpression)
+                .trimmingCharacters(in: .newlines)
+            let language = (obj["language"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            return AnswerModel(sayThis: say, keyPoints: points, likelyFollowUp: followUp, code: code, codeLanguage: language)
         }
         guard !cleaned.isEmpty else {
             lock.withLock { _lastError = "Gemini returned an empty answer" }

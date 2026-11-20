@@ -455,7 +455,7 @@ public class OverlayViewModel: ObservableObject {
 
     public func copySelectedAnswer() {
         guard let a = selectedEntry?.answer else { return }
-        let text = ([a.sayThis] + a.keyPoints).joined(separator: "\n")
+        let text = ([a.sayThis] + a.keyPoints + (a.code.isEmpty ? [] : ["", a.code])).joined(separator: "\n")
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }

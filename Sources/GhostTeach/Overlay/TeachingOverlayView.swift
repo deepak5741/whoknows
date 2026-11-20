@@ -630,6 +630,10 @@ struct AnswerCard: View {
                         .textSelection(.enabled)
                         .frame(maxWidth: 760, alignment: .leading)
 
+                    if !a.code.isEmpty {
+                        CodeBlock(code: a.code, language: a.codeLanguage, fontSize: 13)
+                    }
+
                     if !a.keyPoints.isEmpty {
                         Rectangle().fill(t.border).frame(height: 1)
                         SectionLabel(text: "Key points")

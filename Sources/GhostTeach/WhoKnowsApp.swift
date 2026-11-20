@@ -22,6 +22,9 @@ struct WhoKnowsApp {
         if args.contains("--transcript-test") {
             MainActor.assumeIsolated { SelfTest.transcriptTest() }
         }
+        if let i = args.firstIndex(of: "--ask-code"), i + 1 < args.count {
+            SelfTest.ask(args[i + 1], refinement: "code")
+        }
         if let i = args.firstIndex(of: "--ask"), i + 1 < args.count {
             SelfTest.ask(args[i + 1])
         }

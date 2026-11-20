@@ -197,8 +197,10 @@ struct GlassAnswerPanel: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: .infinity)
-                if vm.isRecording || !vm.liveRound.isEmpty {
-                    LiveRoundView(vm: vm, maxHeight: 120)
+                // With code on screen, the transcript box only appears once someone speaks
+                let hasCode = e.answer?.code.isEmpty == false
+                if hasCode ? !vm.liveRound.isEmpty : (vm.isRecording || !vm.liveRound.isEmpty) {
+                    LiveRoundView(vm: vm, maxHeight: hasCode ? 64 : 120)
                         .padding(.horizontal, 10)
                 }
             } else {
@@ -224,6 +226,63 @@ struct GlassAnswerPanel: View {
     }
 }
 
+/// Full code from a ⌘4 / "Code" answer: every line, monospaced, selectable,
+/// scrolls sideways for long lines, one-click copy.
+struct CodeBlock: View {
+    @Environment(\.wk) private var t
+    let code: String
+    let language: String
+    var fontSize: CGFloat = 12.5
+    @State private var copied = false
+
+    private var displayLanguage: String {
+        let names = ["javascript": "JavaScript", "js": "JavaScript", "typescript": "TypeScript", "ts": "TypeScript",
+                     "csharp": "C#", "c#": "C#", "cs": "C#", "python": "Python", "sql": "SQL", "java": "Java",
+                     "cpp": "C++", "c++": "C++", "go": "Go", "golang": "Go", "html": "HTML", "css": "CSS",
+                     "vue": "Vue", "kotlin": "Kotlin", "swift": "Swift", "rust": "Rust", "bash": "Bash", "shell": "Shell"]
+        let l = language.lowercased()
+        return l.isEmpty ? "Code" : names[l] ?? language.capitalized
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.left.forwardslash.chevron.right").font(.system(size: 10, weight: .semibold))
+                Text(displayLanguage)
+                    .font(.system(size: 11, weight: .semibold))
+                Text("· \(code.components(separatedBy: "\n").count) lines").font(.system(size: 11))
+                Spacer()
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(code, forType: .string)
+                    copied = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+                } label: {
+                    Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .buttonStyle(.plain)
+                .help("Copy code")
+            }
+            .foregroundColor(t.text2)
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            Rectangle().fill(t.border).frame(height: 1)
+            // Long lines wrap so the whole solution is visible without sideways scrolling
+            Text(code)
+                .font(.system(size: fontSize, design: .monospaced))
+                .foregroundColor(t.text)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+                .padding(10)
+        }
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(t.input))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(t.border, lineWidth: 1))
+    }
+}
+
 /// The AI answer (say this, key points, likely follow-up)
 struct CompactAnswer: View {
     @Environment(\.wk) private var t
@@ -242,6 +301,9 @@ struct CompactAnswer: View {
                     .foregroundColor(t.text)
                     .lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
+                if !a.code.isEmpty {
+                    CodeBlock(code: a.code, language: a.codeLanguage)
+                }
                 ForEach(Array(a.keyPoints.enumerated()), id: \.offset) { _, p in
                     let parts = splitKeyPoint(p)
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
