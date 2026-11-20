@@ -187,77 +187,146 @@ struct GlassAnswerPanel: View {
     }
 
     @ViewBuilder private var conversation: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 12) {
-                if let e = vm.selectedEntry {
-                    // Question bubble (right)
-                    HStack {
-                        Spacer(minLength: 60)
-                        Text(e.question)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(bubbleBlue))
-                            .textSelection(.enabled)
+        VStack(alignment: .leading, spacing: 10) {
+            if let e = vm.selectedEntry {
+                // Answer only — the transcript that was sent is not repeated as a message
+                ScrollView(.vertical, showsIndicators: false) {
+                    CompactAnswer(entry: e)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: .infinity)
+                if vm.isRecording || !vm.liveRound.isEmpty {
+                    LiveRoundView(vm: vm, maxHeight: 120)
+                        .padding(.horizontal, 10)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(vm.isRecording ? "Listening to the call" : "Ready when your call starts")
+                        .font(.system(size: 15, weight: .semibold)).foregroundColor(t.text)
+                    if !vm.isRecording {
+                        Text("Press ⌘↵ or the mic in the bar to start listening.")
+                            .font(.system(size: 13)).foregroundColor(t.text2)
                     }
-                    // Answer (left, plain text)
-                    if e.isLoading {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text("Thinking…").font(.system(size: 13)).foregroundColor(t.text2)
-                        }
-                    } else if let a = e.answer {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("\u{201C}\(a.sayThis)\u{201D}")
-                                .font(.system(size: 15, weight: .regular))
-                                .foregroundColor(t.text)
-                                .lineSpacing(3)
-                                .fixedSize(horizontal: false, vertical: true)
-                            ForEach(Array(a.keyPoints.enumerated()), id: \.offset) { _, p in
-                                let parts = splitKeyPoint(p)
-                                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                    Circle().fill(t.text3).frame(width: 4, height: 4).offset(y: -2)
-                                    (parts.label.map { Text($0 + ". ").fontWeight(.semibold).foregroundColor(t.text) } ?? Text(""))
-                                        + Text(parts.text).foregroundColor(t.text2)
-                                }
-                                .font(.system(size: 13))
-                                .fixedSize(horizontal: false, vertical: true)
-                            }
-                            if !a.likelyFollowUp.isEmpty {
-                                (Text("Likely next: ").foregroundColor(t.text3) + Text(a.likelyFollowUp).foregroundColor(t.text2))
-                                    .font(.system(size: 12))
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        .textSelection(.enabled)
-                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 6)
+                if vm.isRecording || !vm.liveRound.isEmpty {
+                    LiveRoundView(vm: vm, maxHeight: .infinity)
+                        .padding(.horizontal, 10)
                 } else {
-                    emptyHint
+                    Spacer(minLength: 0)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 4)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxHeight: .infinity)
+        .frame(maxHeight: .infinity, alignment: .top)
     }
+}
 
-    @ViewBuilder private var emptyHint: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(vm.isRecording ? "Listening to the call" : "Ready when your call starts")
-                .font(.system(size: 15, weight: .semibold)).foregroundColor(t.text)
-            Text(vm.isRecording
-                 ? "When someone asks you something, press ⌘K or tap Assist."
-                 : "Press ⌘↵ or the mic in the bar to start listening.")
-                .font(.system(size: 13)).foregroundColor(t.text2)
-            if let line = vm.lastLine {
-                (Text(line.speaker == "Me" ? "You: " : "Them: ").fontWeight(.semibold).foregroundColor(t.text3)
-                 + Text(line.text).foregroundColor(t.text2))
-                    .font(.system(size: 12)).lineLimit(2).padding(.top, 4)
+/// The AI answer (say this, key points, likely follow-up)
+struct CompactAnswer: View {
+    @Environment(\.wk) private var t
+    let entry: QAEntry
+
+    var body: some View {
+        if entry.isLoading {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Thinking…").font(.system(size: 13)).foregroundColor(t.text2)
+            }
+        } else if let a = entry.answer {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("\u{201C}\(a.sayThis)\u{201D}")
+                    .font(.system(size: 15, weight: .regular))
+                    .foregroundColor(t.text)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                ForEach(Array(a.keyPoints.enumerated()), id: \.offset) { _, p in
+                    let parts = splitKeyPoint(p)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Circle().fill(t.text3).frame(width: 4, height: 4).offset(y: -2)
+                        (parts.label.map { Text($0 + ". ").fontWeight(.semibold).foregroundColor(t.text) } ?? Text(""))
+                            + Text(parts.text).foregroundColor(t.text2)
+                    }
+                    .font(.system(size: 13))
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                if !a.likelyFollowUp.isEmpty {
+                    (Text("Likely next: ").foregroundColor(t.text3) + Text(a.likelyFollowUp).foregroundColor(t.text2))
+                        .font(.system(size: 12))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .textSelection(.enabled)
+        }
+    }
+}
+
+// ── Live transcript: ONE block for everything said since the last Assist ──
+
+@available(macOS 14.2, *)
+struct LiveRoundView: View {
+    @ObservedObject var vm: OverlayViewModel
+    var maxHeight: CGFloat = 140
+    @Environment(\.wk) private var t
+
+    var body: some View {
+        let pieces = vm.liveRound
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Circle().fill(vm.isRecording ? t.live : t.text3.opacity(0.6)).frame(width: 6, height: 6)
+                SectionLabel(text: "Live transcript")
+                Spacer(minLength: 4)
+                if !pieces.isEmpty {
+                    Text("⌘K sends this to AI").font(.system(size: 10.5)).foregroundColor(t.text3)
+                }
+            }
+            if pieces.isEmpty {
+                Text("Everything said in the call collects here until you press Assist.")
+                    .font(.system(size: 12.5)).foregroundColor(t.text3)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: true) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            combined(pieces)
+                                .font(.system(size: 13.5))
+                                .lineSpacing(3)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                            Color.clear.frame(height: 1).id("end")
+                        }
+                    }
+                    .frame(maxHeight: maxHeight)
+                    .onAppear { proxy.scrollTo("end", anchor: .bottom) }
+                    .onChange(of: pieces.reduce(0) { $0 + $1.text.count }) { _, _ in
+                        proxy.scrollTo("end", anchor: .bottom)
+                    }
+                }
             }
         }
-        .padding(.top, 6)
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(t.isDark ? Color.white.opacity(0.04) : Color.black.opacity(0.03)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(t.isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.08), lineWidth: 1))
+    }
+
+    /// One flowing paragraph; a small inline label only where the speaker changes
+    private func combined(_ pieces: [OverlayViewModel.LivePiece]) -> Text {
+        var out = Text("")
+        var previous: String? = nil
+        for p in pieces {
+            let isMe = p.speaker == "Me"
+            if p.speaker != previous {
+                out = out + Text((previous == nil ? "" : "  ") + (isMe ? "You: " : "Them: "))
+                    .fontWeight(.semibold)
+                    .foregroundColor(isMe ? t.text3 : t.accent)
+                previous = p.speaker
+            }
+            out = out + Text(p.text + " ").foregroundColor(isMe ? t.text2 : t.text)
+        }
+        return out
     }
 }
 

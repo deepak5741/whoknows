@@ -109,9 +109,29 @@ class OverlayWindowController {
                         "Discount. Use WACC to bring each year back to present value.",
                         "Terminal value. Capture everything after the forecast window."],
             likelyFollowUp: "How would you pick the terminal growth rate?")
-        viewModel.qaHistory = [QAEntry(question: "Can you walk me through a DCF?", sessionTime: "04:12", answer: sample, isLoading: false)]
-        viewModel.selectedIndex = 0
+        // A long back-and-forth before pressing Assist
+        let vm = viewModel
+        func say(_ who: String, _ text: String, _ secondsAgo: Double) {
+            vm.applyTranscript(.init(speaker: who, utteranceID: UUID(), text: text, isFinal: true,
+                                     timestamp: Date().addingTimeInterval(-secondsAgo)))
+        }
+        func fillRound() {
+            vm.sessionStartedAt = Date().addingTimeInterval(-120)
+            say("Others", "Okay, so let's move to valuation.", 40)
+            say("Me", "Sure.", 37)
+            say("Others", "Can you walk me through how you'd value a company using a DCF,", 33)
+            say("Others", "and what are the main assumptions you'd be careful about?", 27)
+            say("Me", "Yes, so I'd start with the free cash flow forecast, then", 22)
+            say("Others", "And take your time, we have about ten minutes.", 18)
+            say("Me", "the discount rate, and then the terminal value.", 14)
+        }
         let shots: [(String, () -> Void)] = [
+            ("live-round", { vm.isRecording = true; vm.sessionDuration = 252; fillRound() }),
+            ("after-assist", {
+                vm.qaHistory = [QAEntry(question: "Can you walk me through a DCF?", sessionTime: "04:12", answer: sample, isLoading: false)]
+                vm.selectedIndex = 0
+                for i in vm.dialogueList.indices { vm.dialogueList[i].isOpen = false }   // what Assist does
+            }),
             ("compact", {}),
             ("compact-light", { self.viewModel.isDarkTheme = false }),
             ("compact-hidden", { self.viewModel.isDarkTheme = true; self.viewModel.toggleCollapsed() }),

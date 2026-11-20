@@ -166,6 +166,25 @@ public class OverlayViewModel: ObservableObject {
 
     public var lastLine: DialogueItem? { dialogueList.last }
 
+    /// One piece of the live transcript (one utterance)
+    public struct LivePiece: Identifiable {
+        public let id: UUID
+        public let speaker: String
+        public let text: String
+        public let isFinal: Bool
+        public let at: Date
+    }
+
+    /// Everything said since the last time you asked the AI — both speakers,
+    /// in speaking order. This is the single live block shown in the overlay;
+    /// it empties when you press Assist / ⌘K.
+    public var liveRound: [LivePiece] {
+        dialogueList.filter(\.isOpen)
+            .flatMap { b in b.parts.map { LivePiece(id: $0.utteranceID, speaker: b.speaker, text: $0.text, isFinal: $0.isFinal, at: $0.startedAt) } }
+            .filter { !$0.text.isEmpty }
+            .sorted { $0.at < $1.at }
+    }
+
     // MARK: - Pipelines
 
     private func setupDualPipelines() {
@@ -403,9 +422,9 @@ public class OverlayViewModel: ObservableObject {
     /// The question is everything the other person said in the current round
     /// (their open block). Falls back to their last block, then to my last block.
     private func detectLatestQuestion() -> String {
+        // Only the current round — never re-send something that was already asked
         let block = dialogueList.last(where: { $0.speaker == "Others" && $0.isOpen })
-            ?? dialogueList.last(where: { $0.speaker == "Others" })
-            ?? dialogueList.last(where: { $0.speaker == "Me" })
+            ?? dialogueList.last(where: { $0.speaker == "Me" && $0.isOpen })
         guard let text = block?.text.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
             return "What should I say next?"
         }

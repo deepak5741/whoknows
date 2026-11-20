@@ -425,7 +425,11 @@ struct ContentColumn: View {
                 EmptyStateView(vm: vm)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            TranscriptStrip(vm: vm)
+            if vm.isRecording || !vm.liveRound.isEmpty {
+                LiveRoundView(vm: vm, maxHeight: vm.selectedEntry == nil ? 220 : 110)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 4)
+            }
             InputBar(vm: vm)
         }
     }
@@ -527,7 +531,7 @@ struct QuestionHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                SectionLabel(text: "Question \(vm.selectedIndex + 1) of \(vm.qaHistory.count) · \(entry.sessionTime)")
+                SectionLabel(text: "Answer \(vm.selectedIndex + 1) of \(vm.qaHistory.count) · \(entry.sessionTime)")
                 Spacer(minLength: 4)
                 if !vm.isOnLatest {
                     Button("Jump to latest") { vm.selectLatest() }
@@ -543,12 +547,6 @@ struct QuestionHeader: View {
                 navButton("chevron.right", "Next question (⌘])", enabled: !vm.isOnLatest) { vm.selectNext() }
                     .keyboardShortcut("]", modifiers: .command)
             }
-            Text(entry.question)
-                .font(.system(size: xwide ? 19 : 16, weight: .semibold))
-                .foregroundColor(t.text)
-                .lineLimit(4)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
             if vm.qaHistory.count > 1 && vm.qaHistory.count <= 24 {
                 HStack(spacing: 4) {
                     ForEach(Array(vm.qaHistory.enumerated()), id: \.element.id) { i, item in
