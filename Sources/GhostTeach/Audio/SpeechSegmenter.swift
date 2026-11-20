@@ -20,6 +20,8 @@ public final class SpeechSegmenter {
         public let samples16k: [Float]
         public let isFinal: Bool
         public let startedAt: Date
+        /// Seconds of audio in this snapshot
+        public var duration: Double { Double(samples16k.count) / 16000 }
     }
 
     public var onSegment: ((Segment) -> Void)?
@@ -38,6 +40,11 @@ public final class SpeechSegmenter {
 
     // State (queue-confined)
     private var noiseFloor: Float = 0.003
+    // Minimum-statistics noise tracking: the quietest moment in the last ~2.5 s is
+    // the noise floor. Works even if noise starts while someone is talking (gaps
+    // between words are quiet), which the old "learn only during silence" missed.
+    private var recentRMS: [(rms: Float, seconds: Double)] = []
+    private var recentSeconds: Double = 0
     private var speaking = false
     private var buffer: [Float] = []
     private var preBuffer: [Float] = []
@@ -80,14 +87,11 @@ public final class SpeechSegmenter {
         var sum: Float = 0
         for s in chunk { sum += s * s }
         let rms = sqrt(sum / Float(chunk.count))
+        updateNoiseFloor(rms: rms, seconds: seconds)
         let threshold = max(minThreshold, noiseFloor * noiseMultiplier)
         let isSpeech = rms > threshold
 
         if !speaking {
-            // Learn the noise floor only while nobody is talking
-            if !isSpeech {
-                noiseFloor = noiseFloor * 0.97 + rms * 0.03
-            }
             preBuffer.append(contentsOf: chunk)
             let maxPre = Int(preRoll * sourceRate)
             if preBuffer.count > maxPre { preBuffer.removeFirst(preBuffer.count - maxPre) }
@@ -115,12 +119,54 @@ public final class SpeechSegmenter {
         }
 
         let total = Double(buffer.count) / sourceRate
-        if silenceSeconds >= silenceToFlush || total >= maxUtterance {
+        if silenceSeconds >= silenceToFlush {
             endUtterance(emit: true)
+        } else if total >= maxUtterance {
+            splitLongUtterance()
         } else if sinceLastPartial >= partialEvery, speechSeconds >= minSpeech {
             sinceLastPartial = 0
             emit(final: false)
         }
+    }
+
+    private func updateNoiseFloor(rms: Float, seconds: Double) {
+        recentRMS.append((rms, seconds))
+        recentSeconds += seconds
+        while recentSeconds > 2.5, let first = recentRMS.first {
+            recentRMS.removeFirst()
+            recentSeconds -= first.seconds
+        }
+        let minimum = recentRMS.map(\.rms).min() ?? rms
+        // Rise slowly (so a long word doesn't become "noise"), fall quickly
+        let rate: Float = minimum > noiseFloor ? 0.02 : 0.25
+        noiseFloor += (minimum - noiseFloor) * rate
+    }
+
+    /// Someone has talked for maxUtterance without a pause. Instead of a hard cut
+    /// (which split words), cut at the quietest 20 ms in the last 1.5 s and carry
+    /// the remainder straight into the next utterance — nothing is dropped.
+    private func splitLongUtterance() {
+        let frame = max(1, Int(0.02 * sourceRate))
+        let searchStart = max(0, buffer.count - Int(1.5 * sourceRate))
+        var cut = buffer.count
+        var quietest = Float.greatestFiniteMagnitude
+        var i = searchStart
+        while i + frame <= buffer.count {
+            var e: Float = 0
+            for j in i..<(i + frame) { e += buffer[j] * buffer[j] }
+            if e < quietest { quietest = e; cut = i + frame / 2 }
+            i += frame
+        }
+        let carry = Array(buffer[cut...])
+        buffer.removeLast(buffer.count - cut)
+        emit(final: true)
+
+        utteranceID = UUID()
+        startedAt = Date()
+        buffer = carry
+        speechSeconds = Double(carry.count) / sourceRate
+        silenceSeconds = 0
+        sinceLastPartial = 0
     }
 
     private func endUtterance(emit shouldEmit: Bool) {

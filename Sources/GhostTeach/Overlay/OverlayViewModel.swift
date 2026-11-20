@@ -11,8 +11,11 @@ public struct DialogueItem: Identifiable, Equatable {
     public var text: String
     public let timestamp: Date
     public let formattedTime: String
-    public var utteranceID: UUID?
+    public var utteranceID: UUID?          // utterance currently being written into this line
     public var isPartial: Bool = false
+    /// Text from earlier utterances of the same turn (a line = one speaker's turn)
+    public var committed: String = ""
+    public var lastUpdate: Date = Date()
 
     public init(speaker: String, text: String, timestamp: Date = Date(), utteranceID: UUID? = nil, isPartial: Bool = false) {
         self.speaker = speaker
@@ -165,7 +168,8 @@ public class OverlayViewModel: ObservableObject {
             Task { @MainActor in
                 guard let self, !self.isMuted else { return }
                 self.whisperEngine.transcribe(samples: seg.samples16k, speaker: "Me", utteranceID: seg.utteranceID,
-                                              isFinal: seg.isFinal, timestamp: seg.startedAt)
+                                              isFinal: seg.isFinal, timestamp: seg.startedAt,
+                                              prompt: self.whisperPrompt(for: "Me"))
             }
         }
 
@@ -179,8 +183,12 @@ public class OverlayViewModel: ObservableObject {
             Task { @MainActor in
                 guard let self, !self.isOthersMuted else { return }
                 self.whisperEngine.transcribe(samples: seg.samples16k, speaker: "Others", utteranceID: seg.utteranceID,
-                                              isFinal: seg.isFinal, timestamp: seg.startedAt)
+                                              isFinal: seg.isFinal, timestamp: seg.startedAt,
+                                              prompt: self.whisperPrompt(for: "Others"))
             }
+        }
+        micEngine.onError = { [weak self] message in
+            Task { @MainActor in self?.statusMessage = message }
         }
         systemEngine.onError = { [weak self] message in
             Task { @MainActor in self?.statusMessage = message }
@@ -191,27 +199,111 @@ public class OverlayViewModel: ObservableObject {
         }
     }
 
-    /// Live partials update one line per utterance; the final result replaces it.
+    // MARK: - Transcript model
+    //
+    // • One line per speaker *turn*: consecutive utterances from the same speaker
+    //   (gap < 2.5 s, nobody else in between) are joined, so a long answer that the
+    //   segmenter split into pieces reads as one line.
+    // • A partial never overwrites a final (results can arrive out of order).
+    // • "Me" lines that repeat what "Others" just said are dropped — that's the
+    //   meeting audio leaking into the mic when you're on speakers.
+    // • Results from a previous session are ignored.
+
+    private var sessionStartedAt = Date.distantPast
+
+    /// Last words of the speaker's current turn, given to Whisper as context
+    private func whisperPrompt(for speaker: String) -> String? {
+        guard let last = dialogueList.last, last.speaker == speaker,
+              Date().timeIntervalSince(last.lastUpdate) < 3 else { return nil }
+        return String(last.text.suffix(200))
+    }
+
+    private func words(_ s: String) -> Set<String> {
+        Set(s.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { $0.count > 1 })
+    }
+
+    /// True when `text`, spoken starting at `time`, is mostly words "Others" were saying
+    /// *at the same moment* (echo is simultaneous; repeating a question later is not echo)
+    private func isEcho(_ text: String, at time: Date) -> Bool {
+        let mine = words(text)
+        guard mine.count >= 2 else { return false }
+        let theirs = dialogueList.filter {
+            $0.speaker == "Others" && time >= $0.timestamp.addingTimeInterval(-2) && time <= $0.lastUpdate.addingTimeInterval(2)
+        }
+            .reduce(into: Set<String>()) { $0.formUnion(words($1.text)) }
+        guard !theirs.isEmpty else { return false }
+        return Double(mine.intersection(theirs).count) / Double(mine.count) >= 0.6
+    }
+
     private func applyTranscript(_ r: WhisperTranscriptionEngine.Result) {
+        guard r.timestamp >= sessionStartedAt else { return }   // stale result from an older session
         let text = r.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let now = Date()
+
+        // Echo guard (speaker bleed into the mic)
+        if r.speaker == "Me", !text.isEmpty, isEcho(text, at: r.timestamp) {
+            if let i = dialogueList.lastIndex(where: { $0.utteranceID == r.utteranceID }) { revertLine(i) }
+            return
+        }
+
         if let i = dialogueList.lastIndex(where: { $0.utteranceID == r.utteranceID }) {
+            // Already showing this utterance
+            if !r.isFinal && !dialogueList[i].isPartial { return }   // late partial after final
             if text.isEmpty {
-                if r.isFinal { dialogueList.remove(at: i) }   // turned out to be noise
+                if r.isFinal { revertLine(i) }                          // turned out to be noise
                 return
             }
-            dialogueList[i].text = text
+            let base = dialogueList[i].committed
+            dialogueList[i].text = base.isEmpty ? text : base + " " + text
             dialogueList[i].isPartial = !r.isFinal
+            dialogueList[i].lastUpdate = now
         } else {
             guard !text.isEmpty else { return }
-            dialogueList.append(DialogueItem(speaker: r.speaker, text: text, timestamp: r.timestamp,
-                                             utteranceID: r.utteranceID, isPartial: !r.isFinal))
-            if dialogueList.count > maxDialogueItems {
-                dialogueList.removeFirst(dialogueList.count - maxDialogueItems)
+            if let last = dialogueList.indices.last,
+               dialogueList[last].speaker == r.speaker,
+               !dialogueList[last].isPartial,
+               now.timeIntervalSince(dialogueList[last].lastUpdate) < 2.5 {
+                // Same speaker kept going: continue their turn
+                dialogueList[last].committed = dialogueList[last].text
+                dialogueList[last].utteranceID = r.utteranceID
+                dialogueList[last].text += " " + text
+                dialogueList[last].isPartial = !r.isFinal
+                dialogueList[last].lastUpdate = now
+            } else {
+                var item = DialogueItem(speaker: r.speaker, text: text, timestamp: r.timestamp,
+                                        utteranceID: r.utteranceID, isPartial: !r.isFinal)
+                item.lastUpdate = now
+                dialogueList.append(item)
+                if dialogueList.count > maxDialogueItems {
+                    dialogueList.removeFirst(dialogueList.count - maxDialogueItems)
+                }
+            }
+        }
+
+        // When "Others" finishes a sentence, remove "Me" lines that just echoed it
+        if r.isFinal, r.speaker == "Others" {
+            for j in dialogueList.indices.reversed() where dialogueList[j].speaker == "Me"
+                && now.timeIntervalSince(dialogueList[j].lastUpdate) < 15
+                && isEcho(dialogueList[j].text, at: dialogueList[j].timestamp) {
+                dialogueList.remove(at: j)
             }
         }
 
         if r.isFinal, autoAnswer, r.speaker == "Others", text.contains("?") {
             requestWhatShouldISay()
+        }
+    }
+
+    /// Drop the current utterance's text from line i (keeps earlier parts of the turn)
+    private func revertLine(_ i: Int) {
+        let base = dialogueList[i].committed
+        if base.isEmpty {
+            dialogueList.remove(at: i)
+        } else {
+            dialogueList[i].text = base
+            dialogueList[i].committed = ""
+            dialogueList[i].utteranceID = nil
+            dialogueList[i].isPartial = false
         }
     }
 
@@ -389,6 +481,7 @@ public class OverlayViewModel: ObservableObject {
         sessionDuration = 0
         statusMessage = nil
         dialogueList.removeAll()
+        sessionStartedAt = Date()
 
         sessionTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.sessionDuration += 1 }

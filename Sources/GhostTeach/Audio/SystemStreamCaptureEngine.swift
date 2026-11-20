@@ -30,6 +30,7 @@ public class SystemStreamCaptureEngine {
     private var isFloatFormat = true
     private var tapChannels = 2
     private var tapNonInterleaved = false
+    private var lastLevelSent = Date.distantPast
 
     // VAD / segmentation (adaptive noise floor, live partials)
     private let segmenter = SpeechSegmenter(label: "others", minThreshold: 0.004, silenceToFlush: 0.5)
@@ -219,9 +220,13 @@ public class SystemStreamCaptureEngine {
         var sum: Float = 0
         for s in mono { sum += s * s }
         let rms = sqrt(sum / Float(mono.count))
-        let normalizedLevel = min(max(rms * 5.0, 0.0), 1.0)
-        DispatchQueue.main.async { [weak self] in
-            self?.onSystemAudioLevel?(normalizedLevel)
+        let now = Date()
+        if now.timeIntervalSince(lastLevelSent) >= 0.05 {     // ~20 Hz meter
+            lastLevelSent = now
+            let normalizedLevel = min(max(rms * 5.0, 0.0), 1.0)
+            DispatchQueue.main.async { [weak self] in
+                self?.onSystemAudioLevel?(normalizedLevel)
+            }
         }
 
         segmenter.feed(mono)

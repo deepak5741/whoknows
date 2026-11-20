@@ -30,7 +30,14 @@ public class WhisperTranscriptionEngine {
     private let cliBinary: String?
     private let port = 8178
     private var serverProcess: Process?
-    private var serverReady = false
+    private let readyLock = NSLock()
+    private var _serverReady = false
+    private var serverReady: Bool {
+        get { readyLock.withLock { _serverReady } }
+        set { readyLock.withLock { _serverReady = newValue } }
+    }
+    private var starting = false
+    private var terminating = false
 
     private let stateQueue = DispatchQueue(label: "com.whoknows.whisper.state")
     private let finalQueue = OperationQueue()
@@ -60,6 +67,7 @@ public class WhisperTranscriptionEngine {
         startServer()
 
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.terminating = true
             self?.serverProcess?.terminate()
         }
     }
@@ -69,7 +77,10 @@ public class WhisperTranscriptionEngine {
     // MARK: - Server lifecycle
 
     private func startServer() {
+        let already: Bool = readyLock.withLock { if starting { return true }; starting = true; return false }
+        guard !already else { return }
         DispatchQueue.global(qos: .userInitiated).async { [self] in
+            defer { readyLock.withLock { starting = false } }
             if ping() { serverReady = true; print("🧠 Reusing whisper-server on :\(port)"); return }
             guard let bin = serverBinary else { print("⚠️ whisper-server not found, using whisper-cli"); return }
 
@@ -79,6 +90,13 @@ public class WhisperTranscriptionEngine {
                            "-t", "4", "-nt", "-sns", "-l", "en"]
             p.standardOutput = FileHandle.nullDevice
             p.standardError = FileHandle.nullDevice
+            // If the server crashes, fall back to the CLI and bring it back up
+            p.terminationHandler = { [weak self] _ in
+                guard let self, !self.terminating else { return }
+                print("⚠️ whisper-server exited — restarting")
+                self.serverReady = false
+                DispatchQueue.global().asyncAfter(deadline: .now() + 1) { self.startServer() }
+            }
             do { try p.run() } catch { print("⚠️ whisper-server failed: \(error)"); return }
             serverProcess = p
 
@@ -96,8 +114,10 @@ public class WhisperTranscriptionEngine {
         req.timeoutInterval = 0.5
         let sem = DispatchSemaphore(value: 0)
         var ok = false
-        URLSession.shared.dataTask(with: req) { _, resp, _ in
-            ok = (resp as? HTTPURLResponse) != nil
+        URLSession.shared.dataTask(with: req) { data, resp, _ in
+            // Must be *our* whisper server, not some other app on the same port
+            ok = (resp as? HTTPURLResponse)?.statusCode == 200 &&
+                 (data.flatMap { String(data: $0, encoding: .utf8) }?.contains("Whisper") ?? false)
             sem.signal()
         }.resume()
         _ = sem.wait(timeout: .now() + 1)
@@ -108,14 +128,19 @@ public class WhisperTranscriptionEngine {
 
     /// Transcribe a 16 kHz mono snapshot. Partials are dropped if one is already running
     /// for that speaker (latest audio wins); finals are always processed, in order.
-    public func transcribe(samples: [Float], speaker: String, utteranceID: UUID, isFinal: Bool, timestamp: Date) {
+    public func transcribe(samples: [Float], speaker: String, utteranceID: UUID, isFinal: Bool, timestamp: Date,
+                           prompt: String? = nil) {
         guard samples.count >= 4000 else { return }
+        let duration = Double(samples.count) / 16000
 
         if isFinal {
-            stateQueue.sync { _ = finalized.insert(utteranceID) }
+            stateQueue.sync {
+                if finalized.count > 2000 { finalized.removeAll() }
+                _ = finalized.insert(utteranceID)
+            }
             finalQueue.addOperation { [weak self] in
                 guard let self else { return }
-                let text = self.run(samples)
+                let text = self.run(samples, duration: duration, prompt: prompt)
                 self.deliver(Result(speaker: speaker, utteranceID: utteranceID, text: text ?? "", isFinal: true, timestamp: timestamp))
             }
         } else {
@@ -127,7 +152,7 @@ public class WhisperTranscriptionEngine {
             guard !busy else { return }
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 guard let self else { return }
-                let text = self.run(samples)
+                let text = self.run(samples, duration: duration, prompt: prompt)
                 let stale: Bool = self.stateQueue.sync {
                     self.partialInFlight.remove(speaker)
                     return self.finalized.contains(utteranceID)
@@ -144,13 +169,18 @@ public class WhisperTranscriptionEngine {
 
     // MARK: - Inference
 
-    private func run(_ samples: [Float]) -> String? {
+    private func run(_ samples: [Float], duration: Double, prompt: String?) -> String? {
         let wav = AudioResampler.create16kWAVData(samples: samples, sampleRate: 16000)
-        let raw = (serverReady ? viaServer(wav) : nil) ?? viaCLI(wav)
-        return raw.map(Self.clean)
+        var raw: String? = nil
+        if serverReady {
+            raw = viaServer(wav, prompt: prompt)
+            if raw == nil { serverReady = false; startServer() }   // re-check / restart in background
+        }
+        if raw == nil { raw = viaCLI(wav, prompt: prompt) }
+        return raw.map { Self.clean($0, duration: duration) }
     }
 
-    private func viaServer(_ wav: Data) -> String? {
+    private func viaServer(_ wav: Data, prompt: String?) -> String? {
         guard let url = URL(string: "http://127.0.0.1:\(port)/inference") else { return nil }
         let boundary = "wk-\(UUID().uuidString)"
         var body = Data()
@@ -159,6 +189,7 @@ public class WhisperTranscriptionEngine {
         }
         field("response_format", "json")
         field("temperature", "0")
+        if let prompt, !prompt.isEmpty { field("prompt", prompt) }   // previous words → better continuity
         body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\nContent-Type: audio/wav\r\n\r\n".data(using: .utf8)!)
         body.append(wav)
         body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
@@ -182,7 +213,7 @@ public class WhisperTranscriptionEngine {
         return text
     }
 
-    private func viaCLI(_ wav: Data) -> String? {
+    private func viaCLI(_ wav: Data, prompt: String?) -> String? {
         guard let cli = cliBinary else { return nil }
         let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("wk_\(UUID().uuidString).wav")
         defer { try? FileManager.default.removeItem(at: tmp) }
@@ -191,6 +222,7 @@ public class WhisperTranscriptionEngine {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: cli)
             p.arguments = ["-m", modelPath, "-f", tmp.path, "-nt", "--no-prints", "-sns", "-l", "en"]
+                + ((prompt?.isEmpty == false) ? ["--prompt", prompt!] : [])
             let pipe = Pipe()
             p.standardOutput = pipe
             p.standardError = FileHandle.nullDevice
@@ -206,13 +238,14 @@ public class WhisperTranscriptionEngine {
 
     // MARK: - Cleanup of Whisper's non-speech output
 
-    /// Phrases Whisper hallucinates on noise/silence; dropped when they are the whole result.
+    /// Phrases Whisper hallucinates on noise/silence. Dropped only when they are the whole
+    /// result of a short clip — a real "Okay." or "Thank you." in a longer turn is kept.
     private static let hallucinations: Set<String> = [
         "you", "thank you", "thanks", "thank you very much", "thanks for watching",
         "thank you for watching", "bye", "okay", "so", "uh", "um", "hmm", "i", "the end"
     ]
 
-    static func clean(_ raw: String) -> String {
+    static func clean(_ raw: String, duration: Double = 0) -> String {
         var s = raw
         for pattern in ["\\[[^\\]]*\\]", "\\([^)]*\\)", "\\*[^*]*\\*", "♪+"] {
             s = s.replacingOccurrences(of: pattern, with: " ", options: .regularExpression)
@@ -220,7 +253,8 @@ public class WhisperTranscriptionEngine {
         s = s.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let bare = s.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
-        if bare.isEmpty || hallucinations.contains(bare) { return "" }
+        if bare.isEmpty { return "" }
+        if hallucinations.contains(bare) && duration < 1.6 { return "" }
         guard s.rangeOfCharacter(from: .letters) != nil else { return "" }
         return s
     }

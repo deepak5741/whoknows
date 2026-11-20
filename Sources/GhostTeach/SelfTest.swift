@@ -20,7 +20,12 @@ enum SelfTest {
         let lead = Int(1.5 * rate), tail = Int(2.5 * rate)
         var signal = [Float](repeating: 0, count: lead) + speech + [Float](repeating: 0, count: tail)
         for i in signal.indices { signal[i] += Float.random(in: -0.006...0.006) }  // comfort noise
+        // WK_TEST_NOISE_AT=<sec>: louder hiss starts mid-speech and stays (fan / AC turning on)
+        if let at = ProcessInfo.processInfo.environment["WK_TEST_NOISE_AT"].flatMap(Double.init) {
+            for i in Int(at * rate)..<signal.count { signal[i] += Float.random(in: -0.025...0.025) }
+        }
         let speechEnd = Double(lead + speech.count) / rate
+        var lastFinal = Date()
 
         let whisper = WhisperTranscriptionEngine()
         let seg = SpeechSegmenter(label: "selftest", minThreshold: 0.004, silenceToFlush: 0.5)
@@ -32,7 +37,11 @@ enum SelfTest {
         whisper.onResult = { r in
             let t = Date().timeIntervalSince(t0) - speechEnd
             print(String(format: "%@ %+.2fs after speech ended: %@", r.isFinal ? "FINAL  " : "partial", t, r.text))
-            if r.isFinal { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { exit(0) } }
+            if r.isFinal { lastFinal = Date() }
+        }
+        // Exit once all audio is played and no new final arrived for 2.5 s
+        Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
+            if Date().timeIntervalSince(t0) > speechEnd + 2.5, Date().timeIntervalSince(lastFinal) > 2.5 { exit(0) }
         }
 
         // wait for whisper-server to warm up
