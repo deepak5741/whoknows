@@ -82,6 +82,8 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     case toggleListening, assist, muteMe, muteOthers
     case shorter, example, deeper, code, followUp, recap
     case previousAnswer, nextAnswer, copyAnswer
+    case scrollUp, scrollDown, scrollLeft, scrollRight
+    case sessionContext
     case toggleOverlay, hideShowAnswers, focusMode, shareView, switchLayout
 
     var id: String { rawValue }
@@ -101,6 +103,11 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .previousAnswer: return "Previous answer"
         case .nextAnswer: return "Next answer"
         case .copyAnswer: return "Copy answer"
+        case .scrollUp: return "Scroll answer up"
+        case .scrollDown: return "Scroll answer down"
+        case .scrollLeft: return "Scroll code left"
+        case .scrollRight: return "Scroll code right"
+        case .sessionContext: return "Session context (resume, role)"
         case .toggleOverlay: return "Show / hide overlay"
         case .hideShowAnswers: return "Collapse / expand answers"
         case .focusMode: return "Focus mode (solid background)"
@@ -113,6 +120,8 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         switch self {
         case .toggleListening, .assist, .muteMe, .muteOthers: return "Call"
         case .shorter, .example, .deeper, .code, .followUp, .recap, .previousAnswer, .nextAnswer, .copyAnswer: return "Answers"
+        case .scrollUp, .scrollDown, .scrollLeft, .scrollRight: return "Scrolling"
+        case .sessionContext: return "Window"
         case .toggleOverlay, .hideShowAnswers, .focusMode, .shareView, .switchLayout: return "Window"
         }
     }
@@ -132,7 +141,12 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .toggleOverlay: return KeyCombo(keyCode: 42, modifiers: .command, key: "\\")
         case .focusMode: return KeyCombo(keyCode: 3, modifiers: .option, key: "F")
         case .shareView: return KeyCombo(keyCode: 5, modifiers: [.command, .shift], key: "G")
-        case .followUp, .recap, .copyAnswer, .hideShowAnswers, .switchLayout: return nil
+        // ⌃⌥ + arrows: free in macOS and browsers, so they're safe to use everywhere
+        case .scrollUp: return KeyCombo(keyCode: 126, modifiers: [.control, .option], key: "↑")
+        case .scrollDown: return KeyCombo(keyCode: 125, modifiers: [.control, .option], key: "↓")
+        case .scrollLeft: return KeyCombo(keyCode: 123, modifiers: [.control, .option], key: "←")
+        case .scrollRight: return KeyCombo(keyCode: 124, modifiers: [.control, .option], key: "→")
+        case .followUp, .recap, .copyAnswer, .hideShowAnswers, .switchLayout, .sessionContext: return nil
         }
     }
 }

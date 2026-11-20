@@ -166,13 +166,17 @@ struct GlassAnswerPanel: View {
                 .font(.system(size: 11.5))
                 .padding(.horizontal, 14).padding(.bottom, 8)
             }
-            conversation
-            QuickActions(vm: vm)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-            CompactInput(vm: vm)
-                .padding(.horizontal, 10)
-                .padding(.bottom, 10)
+            if vm.showSessionSetup {
+                SessionSetupView(vm: vm)
+            } else {
+                conversation
+                QuickActions(vm: vm)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                CompactInput(vm: vm)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 10)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(GlassBackground(shape: RoundedRectangle(cornerRadius: 16, style: .continuous),
@@ -301,15 +305,17 @@ struct CodeBlock: View {
             .padding(.horizontal, 10)
             .frame(height: 28)
             Rectangle().fill(t.border).frame(height: 1)
-            // Long lines wrap so the whole solution is visible without sideways scrolling
-            Text(code)
-                .font(.system(size: fontSize, design: .monospaced))
-                .foregroundColor(t.text)
-                .lineSpacing(2)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .textSelection(.enabled)
-                .padding(10)
+            // Real code layout: long lines stay on one line and scroll sideways
+            // (trackpad, or the "Scroll code left/right" shortcuts, ⌃⌥← →)
+            ScrollView(.horizontal, showsIndicators: true) {
+                Text(code)
+                    .font(.system(size: fontSize, design: .monospaced))
+                    .foregroundColor(t.text)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: true, vertical: true)
+                    .textSelection(.enabled)
+                    .padding(10)
+            }
         }
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(t.input))
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(t.border, lineWidth: 1))

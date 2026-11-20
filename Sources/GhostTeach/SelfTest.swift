@@ -168,3 +168,33 @@ extension SelfTest {
         exit(ok ? 0 : 1)
     }
 }
+
+extension SelfTest {
+    /// WhoKnows --context-ask "question" file1 file2 … : reads the files like the session
+    /// setup screen does, prints what was read, then answers with that context.
+    static func contextAsk(_ question: String, files: [String]) -> Never {
+        var block = ""
+        for f in files {
+            switch SessionContext.extract(URL(fileURLWithPath: f)) {
+            case .success(let item):
+                print("✓ \(item.name) [\(item.kind)\(item.note.map { ", \($0)" } ?? "")] \(item.text.count) chars: \(item.text.prefix(90).replacingOccurrences(of: "\n", with: " ⏎ "))")
+                block += "## \(item.kind): \(item.name)\n\(item.text)\n\n"
+            case .failure(let e):
+                print("✗ \((f as NSString).lastPathComponent): \(e.message)")
+            }
+        }
+        guard !question.isEmpty else { exit(0) }
+        let brain = TeachingBrain()
+        brain.sessionContext = block
+        Task {
+            let t = Date()
+            let a = await brain.getStructuredAnswer(question: question)
+            print(String(format: "\n%.2fs model=%@ error=%@", Date().timeIntervalSince(t), brain.activeModel ?? "-", brain.lastError ?? "none"))
+            print("say: \(a.sayThis)")
+            a.keyPoints.forEach { print("  • \($0)") }
+            exit(0)
+        }
+        RunLoop.main.run()
+        exit(0)
+    }
+}

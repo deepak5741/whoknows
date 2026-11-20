@@ -140,6 +140,7 @@ class OverlayWindowController {
             likelyFollowUp: "How would you pick the terminal growth rate?")
         // A long back-and-forth before pressing Assist
         let vm = viewModel
+        vm.showSessionSetup = false
         func say(_ who: String, _ text: String, _ secondsAgo: Double) {
             vm.applyTranscript(.init(speaker: who, utteranceID: UUID(), text: text, isFinal: true,
                                      timestamp: Date().addingTimeInterval(-secondsAgo)))
@@ -189,7 +190,19 @@ class OverlayWindowController {
                 vm.qaHistory = [QAEntry(question: "Debounce in Vue", sessionTime: "05:01", answer: a, isLoading: false)]
                 vm.selectedIndex = 0
             }),
-            ("compact", {}),
+            ("code-scrolled", {
+                // Long code line so sideways scrolling has somewhere to go
+                if var a = vm.qaHistory.first?.answer {
+                    a.code += "\nconst veryLongLine = items.filter(i => i.active && i.region === 'IN').map(i => ({ id: i.id, total: i.price * i.qty })).reduce((s, x) => s + x.total, 0);"
+                    vm.qaHistory[0].answer = a
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    self.scrollAnswer(dx: 0, dy: 1); self.scrollAnswer(dx: 0, dy: 1)
+                    self.scrollAnswer(dx: 1, dy: 0); self.scrollAnswer(dx: 1, dy: 0)
+                }
+            }),
+            ("setup", { vm.showSessionSetup = true }),
+            ("compact", { vm.showSessionSetup = false }),
             ("compact-light", { self.viewModel.isDarkTheme = false }),
             ("compact-hidden", { self.viewModel.isDarkTheme = true; self.viewModel.toggleCollapsed() }),
             ("shortcuts", {
@@ -276,6 +289,46 @@ class OverlayWindowController {
     func hideOverlay() {
         panel.orderOut(nil)
         isVisible = false
+    }
+
+    // MARK: - Keyboard scrolling of the answer
+
+    /// Scroll the answer by keyboard: dy = ±1 scrolls the biggest vertical scroll area
+    /// (the answer), dx = ±1 scrolls the widest horizontal one (code block).
+    func scrollAnswer(dx: CGFloat, dy: CGFloat) {
+        guard let root = panel?.contentView else { return }
+        if !isVisible { showOverlay() }
+        var all: [NSScrollView] = []
+        func walk(_ v: NSView) {
+            if let sv = v as? NSScrollView, !sv.isHiddenOrHasHiddenAncestor, sv.documentView != nil { all.append(sv) }
+            v.subviews.forEach(walk)
+        }
+        walk(root)
+        func overflow(_ sv: NSScrollView) -> CGSize {
+            let doc = sv.documentView!.frame.size, clip = sv.contentView.bounds.size
+            return CGSize(width: doc.width - clip.width, height: doc.height - clip.height)
+        }
+        let horizontal = dx != 0
+        let candidates = all.filter { horizontal ? overflow($0).width > 1 : overflow($0).height > 1 }
+        guard let sv = candidates.max(by: { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height }) else { return }
+
+        let clip = sv.contentView
+        let over = overflow(sv)
+        var origin = clip.bounds.origin
+        if horizontal {
+            let step = max(80, clip.bounds.width * 0.4)
+            origin.x = min(max(origin.x + dx * step, 0), over.width)
+        } else {
+            let step = max(80, clip.bounds.height * 0.6)
+            // Flipped documents grow downwards (y = 0 is the top)
+            let down = sv.documentView!.isFlipped ? dy : -dy
+            origin.y = min(max(origin.y + down * step, 0), over.height)
+        }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.18
+            clip.animator().setBoundsOrigin(origin)
+        }
+        sv.reflectScrolledClipView(clip)
     }
 
     func focusWindow() {

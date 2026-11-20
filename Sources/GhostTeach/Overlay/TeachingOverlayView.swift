@@ -289,6 +289,8 @@ struct MainPanel: View {
                 }
                 if vm.showSettings {
                     SettingsScreen(vm: vm, wide: wide)
+                } else if vm.showSessionSetup {
+                    SessionSetupView(vm: vm)
                 } else if vm.showHistory && !wide {
                     HistoryScreen(vm: vm)
                 } else {
@@ -917,6 +919,8 @@ struct SettingsScreen: View {
     let wide: Bool
     @Environment(\.wk) private var t
     @AppStorage("wk.vocab") private var vocab = ""
+    @State private var shortcutsExpanded = false
+    @ObservedObject private var sessionContext = SessionContext.shared
 
     var body: some View {
         VStack(spacing: 0) {
@@ -932,6 +936,7 @@ struct SettingsScreen: View {
                 let grid = Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: wide ? 2 : 1)
                 LazyVGrid(columns: grid, alignment: .leading, spacing: 14) {
                     aiKey
+                    sessionContextCard
                     techTerms
                     shortcuts
                     appearance
@@ -960,6 +965,20 @@ struct SettingsScreen: View {
             Text(label).font(.system(size: 12.5)).foregroundColor(t.text2)
             Spacer(minLength: 8)
             trailing()
+        }
+    }
+
+    private var sessionContextCard: some View {
+        card("Session context") {
+            Text("Your resume, the job description and notes for this call. Answers use them until you quit.")
+                .font(.system(size: 12)).foregroundColor(t.text2).fixedSize(horizontal: false, vertical: true)
+            row(sessionContext.summary) {
+                Button(sessionContext.isEmpty ? "Add context" : "Edit") {
+                    vm.showSettings = false
+                    vm.openSessionSetup()
+                }
+                .buttonStyle(SecondaryButtonStyle())
+            }
         }
     }
 
@@ -1098,10 +1117,29 @@ struct SettingsScreen: View {
         }
     }
 
+    /// Collapsed by default — the full list only opens when asked for
     private var shortcuts: some View {
-        card("Keyboard shortcuts") {
-            ShortcutEditor(focusWindow: { vm.onFocusWindow?() })
+        VStack(alignment: .leading, spacing: 12) {
+            Button { withAnimation(.easeInOut(duration: 0.2)) { shortcutsExpanded.toggle() } } label: {
+                HStack(spacing: 8) {
+                    Text("Keyboard shortcuts").font(.system(size: 13.5, weight: .semibold)).foregroundColor(t.text)
+                    Spacer()
+                    Text(shortcutsExpanded ? "Hide" : "Show all").font(.system(size: 12)).foregroundColor(t.text3)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10.5, weight: .semibold)).foregroundColor(t.text3)
+                        .rotationEffect(.degrees(shortcutsExpanded ? 180 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if shortcutsExpanded {
+                ShortcutEditor(focusWindow: { vm.onFocusWindow?() })
+            }
         }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(t.card))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(t.border, lineWidth: 1))
     }
 }
 
@@ -1112,7 +1150,7 @@ struct ShortcutEditor: View {
     @ObservedObject private var store = ShortcutStore.shared
     @Environment(\.wk) private var t
 
-    private let groups = ["Call", "Answers", "Window"]
+    private let groups = ["Call", "Answers", "Scrolling", "Window"]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {

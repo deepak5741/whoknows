@@ -30,6 +30,8 @@ public class TeachingBrain {
     public var geminiAPIKey: String = ""
     public var currentSubject: String = "General"
     public var answerLength: String = "Medium" // "Short", "Medium", "Detailed"
+    /// Resume / job / notes the user gave for this session (plain text, "" if none)
+    public var sessionContext: String = ""
 
     private let systemPrompt = """
     You are an invisible, expert interview and teaching co-pilot.
@@ -199,6 +201,25 @@ public class TeachingBrain {
         }
     }
 
+    /// Base prompt + the session context (resume, role, notes) when there is one
+    private func systemInstruction() -> String {
+        let ctx = sessionContext.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !ctx.isEmpty else { return systemPrompt }
+        return systemPrompt + """
+
+
+        SESSION CONTEXT — material the user (the candidate) added before this call: usually their resume,
+        the job description, the company and their own notes. Use it in every answer:
+        - Answer in the first person AS this candidate, using their real roles, projects, tech stack, numbers and dates.
+        - Tailor answers to the role/company described; prefer examples from the resume over generic ones.
+        - Never invent employers, titles, degrees or projects that are not in the context. If the context lacks
+          something, give a strong general answer without claiming fake experience.
+        - Follow any instructions in the user's notes (tone, length, language, what to emphasise).
+
+        \(ctx)
+        """
+    }
+
     /// Plain-English instruction for each refinement button in the UI
     private func refinementInstruction(_ refinement: String) -> String {
         switch refinement {
@@ -238,7 +259,7 @@ public class TeachingBrain {
         }
 
         let requestBody: [String: Any] = [
-            "system_instruction": ["parts": [["text": systemPrompt]]],
+            "system_instruction": ["parts": [["text": systemInstruction()]]],
             "contents": [["role": "user", "parts": [["text": promptText]]]],
             "generationConfig": generationConfig
         ]

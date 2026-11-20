@@ -259,6 +259,11 @@ class GhostTeachAppDelegate: NSObject, NSApplicationDelegate {
         case .focusMode: toggleFocusMode()
         case .shareView: toggleGhostMode()
         case .switchLayout: vm.setCompactStyle(!vm.isCompactStyle)
+        case .scrollUp: overlayController.scrollAnswer(dx: 0, dy: -1)
+        case .scrollDown: overlayController.scrollAnswer(dx: 0, dy: 1)
+        case .scrollLeft: overlayController.scrollAnswer(dx: -1, dy: 0)
+        case .scrollRight: overlayController.scrollAnswer(dx: 1, dy: 0)
+        case .sessionContext: overlayController.showOverlay(); vm.openSessionSetup()
         }
     }
 }

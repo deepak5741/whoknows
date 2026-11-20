@@ -20,6 +20,9 @@ struct WhoKnowsApp {
             }
             exit(0)
         }
+        if let i = args.firstIndex(of: "--context-ask"), i + 1 < args.count {
+            SelfTest.contextAsk(args[i + 1], files: Array(args[(i + 2)...]))
+        }
         if args.contains("--shortcut-test") {
             MainActor.assumeIsolated { SelfTest.shortcutTest() }
         }

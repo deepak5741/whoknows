@@ -373,6 +373,7 @@ public class OverlayViewModel: ObservableObject {
         let context = transcriptContext()
         let id = qaHistory[index].id
         Task {
+            teachingBrain.sessionContext = SessionContext.shared.promptBlock
             let answer = await teachingBrain.getStructuredAnswer(question: question, context: context, refinement: refinement)
             if let i = qaHistory.firstIndex(where: { $0.id == id }) {
                 qaHistory[i].answer = answer
@@ -413,6 +414,7 @@ public class OverlayViewModel: ObservableObject {
         let context = transcriptContext()
         let id = entry.id
         Task {
+            teachingBrain.sessionContext = SessionContext.shared.promptBlock
             let answer = await teachingBrain.getStructuredAnswer(question: question, context: context)
             if let i = qaHistory.firstIndex(where: { $0.id == id }) {
                 qaHistory[i].answer = answer
@@ -613,10 +615,25 @@ public class OverlayViewModel: ObservableObject {
     }
 
     /// Open settings (settings live in the full layout)
+    // MARK: - Session context (resume, role, notes)
+
+    /// Shown on every launch so the user can add context for this session
+    @Published public var showSessionSetup = true
+
+    public func openSessionSetup() {
+        if isCollapsed { toggleCollapsed() }
+        showSettings = false
+        showHistory = false
+        showSessionSetup = true
+    }
+
+    public func closeSessionSetup() { showSessionSetup = false }
+
     public func openSettings() {
         setCompactStyle(false)
         if isCollapsed { toggleCollapsed() }
         showHistory = false
+        showSessionSetup = false
         showSettings = true
     }
 
