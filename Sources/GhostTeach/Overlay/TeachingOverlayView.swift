@@ -764,73 +764,6 @@ struct ActionRow: View {
 }
 
 @available(macOS 14.2, *)
-struct TranscriptStrip: View {
-    @ObservedObject var vm: OverlayViewModel
-    @Environment(\.wk) private var t
-
-    var body: some View {
-        if vm.isRecording || !vm.dialogueList.isEmpty {
-            VStack(spacing: 0) {
-                Rectangle().fill(t.divider).frame(height: 1)
-                Button { withAnimation(.easeInOut(duration: 0.2)) { vm.showTranscript.toggle() } } label: {
-                    HStack(spacing: 8) {
-                        if let line = vm.lastLine {
-                            speakerTag(line.speaker)
-                            Text(line.text).font(.system(size: 12)).foregroundColor(t.text2).lineLimit(1)
-                        } else {
-                            Text("Waiting for speech…").font(.system(size: 12)).foregroundColor(t.text3)
-                        }
-                        Spacer(minLength: 4)
-                        Image(systemName: vm.showTranscript ? "chevron.down" : "chevron.up")
-                            .font(.system(size: 10, weight: .semibold)).foregroundColor(t.text3)
-                    }
-                    .padding(.horizontal, 16)
-                    .frame(height: 34)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Show live transcript")
-
-                if vm.showTranscript {
-                    ScrollViewReader { proxy in
-                        ScrollView(.vertical, showsIndicators: true) {
-                            VStack(alignment: .leading, spacing: 8) {
-                                ForEach(vm.dialogueList) { item in
-                                    HStack(alignment: .top, spacing: 8) {
-                                        speakerTag(item.speaker)
-                                        Text(item.text).font(.system(size: 12.5))
-                                            .foregroundColor(item.isPartial ? t.text3 : t.text)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                            .textSelection(.enabled)
-                                    }
-                                    .id(item.id)
-                                }
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.bottom, 10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .frame(height: 150)
-                        .onAppear { if let last = vm.dialogueList.last { proxy.scrollTo(last.id, anchor: .bottom) } }
-                        .onChange(of: vm.dialogueList.count) { _, _ in
-                            if let last = vm.dialogueList.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func speakerTag(_ speaker: String) -> some View {
-        let isMe = speaker == "Me"
-        return Text(isMe ? "You" : "Them")
-            .font(.system(size: 10.5, weight: .semibold))
-            .foregroundColor(isMe ? t.text2 : t.accent)
-            .frame(width: 38, alignment: .leading)
-    }
-}
-
-@available(macOS 14.2, *)
 struct InputBar: View {
     @ObservedObject var vm: OverlayViewModel
     @Environment(\.wk) private var t
@@ -882,7 +815,7 @@ struct HistoryRows: View {
 
     var body: some View {
         if vm.qaHistory.isEmpty {
-            Text("Questions you ask will appear here.")
+            Text("Answers will appear here.")
                 .font(.system(size: 12.5)).foregroundColor(t.text3)
                 .padding(16)
         } else {
@@ -896,15 +829,13 @@ struct HistoryRows: View {
                             .frame(width: 40, alignment: .leading)
                             .padding(.top, 1)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(item.question)
+                            // Show the answer, not the transcript that was sent —
+                            // the live transcript lives in one place only.
+                            Text(item.isLoading ? "Writing answer…" : (item.answer?.sayThis ?? "Answer"))
                                 .font(.system(size: 13, weight: selected ? .semibold : .regular))
                                 .foregroundColor(t.text)
-                                .lineLimit(2)
+                                .lineLimit(showPreview ? 3 : 2)
                                 .multilineTextAlignment(.leading)
-                            if showPreview {
-                                Text(item.isLoading ? "Writing answer…" : (item.answer?.sayThis ?? ""))
-                                    .font(.system(size: 12)).foregroundColor(t.text2).lineLimit(1)
-                            }
                         }
                         Spacer(minLength: 0)
                     }

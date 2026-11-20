@@ -27,9 +27,11 @@ class OverlayWindowController {
     private let fullMin = NSSize(width: 380, height: 480)
     private let fullPill = NSSize(width: 440, height: 52)
     // Compact layout sizes (control bar + drop-down panel)
-    private let compactDefault = NSSize(width: 520, height: 470)
+    private let compactDefault = NSSize(width: 580, height: 470)
     private let compactMin = NSSize(width: 440, height: 300)
-    private let compactPill = NSSize(width: 520, height: 50)
+    private let compactPill = NSSize(width: 580, height: 50)
+    /// Never taller than this, however big the screen or the content
+    private let maxHeight: CGFloat = 760
 
     private var defaultSize: NSSize { viewModel.isCompactStyle ? compactDefault : fullDefault }
     private var minSize: NSSize { viewModel.isCompactStyle ? compactMin : fullMin }
@@ -37,20 +39,38 @@ class OverlayWindowController {
     private var frameKey: String { viewModel.isCompactStyle ? "wk.windowFrame.compact" : "wk.windowFrame" }
     private var expandedFrame: NSRect?
 
+    private var screenFrame: NSRect {
+        (panel?.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    }
+
+    /// Keep a frame on screen and within sane limits (height ≤ maxHeight and ≤ screen).
+    private func fit(_ r: NSRect, min: NSSize? = nil) -> NSRect {
+        let sf = screenFrame
+        let minS = min ?? minSize
+        var f = r
+        f.size.width = Swift.min(Swift.max(f.width, minS.width), sf.width - 20)
+        f.size.height = Swift.min(Swift.max(f.height, minS.height), Swift.min(maxHeight, sf.height - 20))
+        f.origin.x = Swift.min(Swift.max(f.minX, sf.minX + 10), sf.maxX - f.width - 10)
+        f.origin.y = Swift.min(Swift.max(f.minY, sf.minY + 10), sf.maxY - f.height - 10)
+        return f
+    }
+
+    /// Saved size for the current layout — only trusted if it is a normal size
+    private func savedFrame() -> NSRect? {
+        guard let r = UserDefaults.standard.string(forKey: frameKey).map(NSRectFromString),
+              r.width >= minSize.width, r.height >= minSize.height,
+              r.height <= maxHeight, r.width <= 1600 else { return nil }
+        return r
+    }
+
     func createOverlay() {
-        let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let saved = UserDefaults.standard.string(forKey: frameKey).map(NSRectFromString)
-        let initial: NSRect
-        if let saved, saved.width >= minSize.width, saved.height >= minSize.height, screenFrame.intersects(saved) {
-            initial = saved
-        } else {
-            initial = NSRect(
-                x: screenFrame.maxX - defaultSize.width - 40,
-                y: screenFrame.midY - defaultSize.height / 2,
-                width: defaultSize.width,
-                height: defaultSize.height
-            )
-        }
+        let sf = screenFrame
+        let initial = fit(savedFrame() ?? NSRect(
+            x: sf.maxX - defaultSize.width - 40,
+            y: sf.maxY - defaultSize.height - 60,
+            width: defaultSize.width,
+            height: defaultSize.height
+        ))
 
         panel = OverlayPanel(
             contentRect: initial,
@@ -59,7 +79,7 @@ class OverlayWindowController {
             defer: false
         )
         panel.minSize = minSize
-        panel.maxSize = NSSize(width: 1600, height: 1200)
+        panel.maxSize = NSSize(width: 1600, height: maxHeight)
 
         // Excluded from screen sharing / screenshots while Ghost Mode is on
         panel.sharingType = .none
@@ -86,6 +106,10 @@ class OverlayWindowController {
         viewModel.onStyleChanged = { [weak self] _ in self?.applyStyle() }
 
         let hostingView = NSHostingView(rootView: TeachingOverlayView(viewModel: viewModel))
+        // The window size is ours to control. By default NSHostingView resizes the window
+        // to fit the SwiftUI content, which let a growing transcript push the overlay
+        // taller than the screen (saved frames reached 1087 pt).
+        hostingView.sizingOptions = []
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
         panel.contentView = hostingView
@@ -153,6 +177,7 @@ class OverlayWindowController {
 
     private func saveFrame() {
         guard !viewModel.isCollapsed else { return }
+        guard panel.frame.height <= maxHeight else { return }
         UserDefaults.standard.set(NSStringFromRect(panel.frame), forKey: frameKey)
     }
 
@@ -161,13 +186,11 @@ class OverlayWindowController {
         guard let panel else { return }
         expandedFrame = nil
         let f = panel.frame
-        let saved = UserDefaults.standard.string(forKey: frameKey).map(NSRectFromString)
-        var size = defaultSize
-        if let saved, saved.width >= minSize.width, saved.height >= minSize.height { size = saved.size }
+        var size = savedFrame()?.size ?? defaultSize
         if viewModel.isCollapsed { size = pillSize }
         panel.minSize = viewModel.isCollapsed ? pillSize : minSize
         let target = NSRect(x: f.midX - size.width / 2, y: f.maxY - size.height, width: size.width, height: size.height)
-        panel.setFrame(target, display: true, animate: true)
+        panel.setFrame(fit(target, min: viewModel.isCollapsed ? pillSize : minSize), display: true, animate: true)
         panel.invalidateShadow()
     }
 
@@ -189,7 +212,7 @@ class OverlayWindowController {
             let f = panel.frame
             let target = expandedFrame ?? NSRect(x: f.midX - defaultSize.width / 2, y: f.maxY - defaultSize.height,
                                                  width: defaultSize.width, height: defaultSize.height)
-            panel.setFrame(target, display: true, animate: true)
+            panel.setFrame(fit(target), display: true, animate: true)
         }
         panel.invalidateShadow()
     }
