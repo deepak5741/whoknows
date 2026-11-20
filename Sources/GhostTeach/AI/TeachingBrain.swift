@@ -45,8 +45,8 @@ public class TeachingBrain {
       "code": "Optional. The COMPLETE code when code is asked for, as one string with \\n line breaks. Empty string otherwise.",
       "language": "Optional. Language of the code, e.g. javascript, typescript, csharp, python, sql."
     }
-    If the question asks to write, implement, fix or show code, ALWAYS fill "code" with a complete, working solution
-    (never a fragment, never "..." placeholders, no markdown fences) and keep keyPoints for how it works and its complexity.
+    Leave "code" as an EMPTY string unless the Instruction explicitly says to write code. When it does, "code" holds a
+    complete, working solution (never a fragment, never "..." placeholders, no markdown fences).
     Be direct, concise, and structured. No conversational intro or outro. Output raw valid JSON only.
     """
 
@@ -129,7 +129,21 @@ public class TeachingBrain {
     }
 
     /// Get structured answer for the UI cards
+    /// True only when the question itself directly asks for code ("write a function…", "show me the code…")
+    public static func explicitlyAsksForCode(_ question: String) -> Bool {
+        let q = question.lowercased()
+        let patterns = [
+            "\\b(write|show|give|share|type|send)( me| us)?( the| some| a| an| your)? (code|snippet|program|script|query|function|method|class|component|implementation)\\b",
+            "\\bcode (for|of|it|this|that)\\b",
+            "\\b(implement|code up|coding)\\b.*\\b(function|method|class|algorithm|api|component|hook)\\b",
+            "\\bin (code|javascript|typescript|python|java|c#|c sharp|sql)\\b",
+        ]
+        return patterns.contains { q.range(of: $0, options: .regularExpression) != nil }
+    }
+
     public func getStructuredAnswer(question: String, context: String = "", refinement: String = "standard") async -> AnswerModel {
+        // Code appears only when asked for: the Code button / ⌘4, or the question directly asks for it
+        let refinement = (refinement == "standard" && Self.explicitlyAsksForCode(question)) ? "code" : refinement
         if !geminiAPIKey.isEmpty {
             if let answer = await askGemini(question: question, context: context, refinement: refinement) {
                 lock.withLock { _lastError = nil }
@@ -288,6 +302,10 @@ public class TeachingBrain {
                 .replacingOccurrences(of: "\\n?```\\s*$", with: "", options: .regularExpression)
                 .trimmingCharacters(in: .newlines)
             let language = (obj["language"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            // Never show code that wasn't asked for
+            guard refinement == "code" else {
+                return AnswerModel(sayThis: say, keyPoints: points, likelyFollowUp: followUp)
+            }
             return AnswerModel(sayThis: say, keyPoints: points, likelyFollowUp: followUp, code: code, codeLanguage: language)
         }
         guard !cleaned.isEmpty else {

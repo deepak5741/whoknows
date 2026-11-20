@@ -85,22 +85,55 @@ struct ControlBar: View {
             .buttonStyle(.plain)
             .help(vm.isCollapsed ? "Show answers" : "Hide answers")
 
-            Button { vm.toggleRecording() } label: {
-                Group {
-                    if vm.isRecording {
-                        RoundedRectangle(cornerRadius: 2.5).fill(t.text).frame(width: 10, height: 10)
-                    } else {
-                        Image(systemName: "mic.fill").font(.system(size: 11, weight: .semibold)).foregroundColor(t.text)
+            if vm.isRecording {
+                // Mute my mic (the meeting keeps being transcribed)
+                Button { vm.toggleMute() } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: vm.isMuted ? "mic.slash.fill" : "mic.fill")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text(vm.isMuted ? "Unmute" : "Mute").font(.system(size: 12, weight: .medium))
                     }
+                    .foregroundColor(vm.isMuted ? .white : t.text)
+                    .padding(.horizontal, 10)
+                    .frame(height: 26)
+                    .background(Capsule().fill(vm.isMuted ? Color(hex: 0xF59E0B)
+                                               : (t.isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.06))))
+                    .contentShape(Capsule())
                 }
-                .frame(width: 28, height: 26)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(t.isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.06)))
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .help(vm.isMuted ? "Unmute my microphone" : "Mute my microphone, ⌘M (the meeting is still transcribed)")
+
+                // Stop listening completely
+                Button { vm.stopSession() } label: {
+                    HStack(spacing: 4) {
+                        RoundedRectangle(cornerRadius: 2).fill(Color.white).frame(width: 8, height: 8)
+                        Text("Stop").font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 10)
+                    .frame(height: 26)
+                    .background(Capsule().fill(Color(hex: 0xEF4444)))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Stop listening (⌘↵)")
+                .accessibilityLabel("Stop listening")
+            } else {
+                Button { vm.startSession() } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "mic.fill").font(.system(size: 10.5, weight: .semibold))
+                        Text("Start").font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundColor(t.text)
+                    .padding(.horizontal, 10)
+                    .frame(height: 26)
+                    .background(Capsule().fill(t.isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.06)))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Start listening (⌘↵)")
+                .accessibilityLabel("Start listening")
             }
-            .buttonStyle(.plain)
-            .help(vm.isRecording ? "Stop listening (⌘↵)" : "Start listening (⌘↵)")
-            .accessibilityLabel(vm.isRecording ? "Stop listening" : "Start listening")
         }
         .padding(.horizontal, 6)
         .frame(height: 38)
