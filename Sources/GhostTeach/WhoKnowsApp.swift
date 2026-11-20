@@ -12,6 +12,13 @@ struct WhoKnowsApp {
         if let i = args.firstIndex(of: "--selftest"), i + 1 < args.count {
             SelfTest.run(path: args[i + 1])
         }
+        // WhoKnows --fix-terms "text" …: prints the tech-term correction of each line
+        if let i = args.firstIndex(of: "--fix-terms") {
+            for line in args[(i + 1)...] {
+                print(WhisperTranscriptionEngine.fixTerms(line, vocabulary: WhisperTranscriptionEngine.vocabulary))
+            }
+            exit(0)
+        }
         if args.contains("--transcript-test") {
             MainActor.assumeIsolated { SelfTest.transcriptTest() }
         }

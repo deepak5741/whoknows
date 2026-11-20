@@ -41,11 +41,11 @@ enum SelfTest {
         }
         // Exit once all audio is played and no new final arrived for 2.5 s
         Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
-            if Date().timeIntervalSince(t0) > speechEnd + 2.5, Date().timeIntervalSince(lastFinal) > 2.5 { exit(0) }
+            if Date().timeIntervalSince(t0) > speechEnd + 5, Date().timeIntervalSince(lastFinal) > 5 { exit(0) }
         }
 
         // wait for whisper-server to warm up
-        Thread.sleep(forTimeInterval: 4)
+        Thread.sleep(forTimeInterval: 8)
         t0 = Date()
         DispatchQueue.global().async {
             let chunk = 512

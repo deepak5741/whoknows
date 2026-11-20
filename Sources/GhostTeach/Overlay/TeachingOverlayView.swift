@@ -913,6 +913,7 @@ struct SettingsScreen: View {
     @ObservedObject var vm: OverlayViewModel
     let wide: Bool
     @Environment(\.wk) private var t
+    @AppStorage("wk.vocab") private var vocab = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -928,6 +929,7 @@ struct SettingsScreen: View {
                 let grid = Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: wide ? 2 : 1)
                 LazyVGrid(columns: grid, alignment: .leading, spacing: 14) {
                     aiKey
+                    techTerms
                     appearance
                     answers
                     audio
@@ -955,6 +957,21 @@ struct SettingsScreen: View {
             Text(label).font(.system(size: 12.5)).foregroundColor(t.text2)
             Spacer(minLength: 8)
             trailing()
+        }
+    }
+
+    private var techTerms: some View {
+        card("Your tech terms") {
+            Text("Words the transcriber should always spell right — your stack, company or product names. Comma separated. Vue.js, Vuex, .NET, BFF, React, Kubernetes and other common ones are built in.")
+                .font(.system(size: 12)).foregroundColor(t.text2).fixedSize(horizontal: false, vertical: true)
+            TextField("e.g. Pinia, Nuxt, Razorpay, Snowflake", text: $vocab, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+                .foregroundColor(t.text)
+                .lineLimit(2...4)
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(t.input))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(t.border, lineWidth: 1))
         }
     }
 

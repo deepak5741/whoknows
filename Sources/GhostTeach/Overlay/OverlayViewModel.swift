@@ -243,9 +243,9 @@ public class OverlayViewModel: ObservableObject {
 
     /// Last words of the speaker's current turn, given to Whisper as context
     private func whisperPrompt(for speaker: String) -> String? {
-        guard let block = dialogueList.last(where: { $0.speaker == speaker && $0.isOpen }),
-              Date().timeIntervalSince(block.lastUpdate) < 5 else { return nil }
-        return String(block.text.suffix(200))
+        let block = dialogueList.last(where: { $0.speaker == speaker && $0.isOpen })
+        let context = block.flatMap { Date().timeIntervalSince($0.lastUpdate) < 5 ? $0.text : nil }
+        return WhisperTranscriptionEngine.prompt(context: context)
     }
 
     private func words(_ s: String) -> Set<String> {

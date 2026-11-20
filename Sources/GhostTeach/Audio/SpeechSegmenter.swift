@@ -33,7 +33,7 @@ public final class SpeechSegmenter {
     private let partialEvery: Double = 1.2
     private let maxUtterance: Double = 9
     private let minSpeech: Double = 0.35
-    private let preRoll: Double = 0.25
+    private let preRoll: Double = 0.4
 
     private let queue: DispatchQueue
     private var sourceRate: Double = 48000

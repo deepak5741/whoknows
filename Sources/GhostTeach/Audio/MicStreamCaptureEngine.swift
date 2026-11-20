@@ -18,7 +18,7 @@ public class MicStreamCaptureEngine: NSObject {
     public private(set) var isCapturing = false
 
     // VAD / segmentation (adaptive noise floor, live partials)
-    private let segmenter = SpeechSegmenter(label: "me", minThreshold: 0.012, silenceToFlush: 0.5)
+    private let segmenter = SpeechSegmenter(label: "me", minThreshold: 0.006, silenceToFlush: 0.5)
 
     private var configObserver: NSObjectProtocol?
     private var restartWork: DispatchWorkItem?
@@ -45,6 +45,7 @@ public class MicStreamCaptureEngine: NSObject {
             // meeting ("Others") stream too quiet to transcribe. Keep ducking minimal.
             inputNode.voiceProcessingOtherAudioDuckingConfiguration =
                 AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
+            inputNode.isVoiceProcessingAGCEnabled = true   // lift soft speech
         } catch {
             print("⚠️ Could not enable voice processing: \(error.localizedDescription)")
         }

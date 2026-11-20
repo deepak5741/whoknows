@@ -6,7 +6,8 @@ DIR="$(cd "$(dirname "$0")/.." && pwd)/Resources/models"
 BASE_URL="https://huggingface.co/ggerganov/whisper.cpp/resolve/main"
 mkdir -p "$DIR"
 
-for model in ggml-base.en.bin ggml-tiny.en.bin; do
+# base.en = fast live words; large-v3-turbo-q5_0 (~550 MB) = accurate final text (tech terms, soft speech)
+for model in ggml-base.en.bin ggml-tiny.en.bin ggml-large-v3-turbo-q5_0.bin; do
   if [ -f "$DIR/$model" ]; then
     echo "✓ $model already present"
   else
