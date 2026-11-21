@@ -212,6 +212,9 @@ struct GlassAnswerPanel: View {
                 SessionSetupView(vm: vm)
             } else {
                 conversation
+                if ScreenBar.isVisible(vm) {
+                    ScreenBar(vm: vm).padding(.horizontal, 14).padding(.top, 8)
+                }
                 QuickActions(vm: vm)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)

@@ -159,13 +159,23 @@ public class TeachingBrain {
     }
 
     /// An image sent along with the question (screenshot, copied image)
-    public struct Attachment: Equatable { public let data: Data; public let mimeType: String
-        public init(data: Data, mimeType: String) { self.data = data; self.mimeType = mimeType } }
+    /// Images sent along with the question (screenshots, copied image). Several screenshots
+    /// taken within the 5-second window travel together: `data` first, then `extra` (all JPEG).
+    public struct Attachment: Equatable {
+        public let data: Data; public let mimeType: String; public let extra: [Data]
+        public init(data: Data, mimeType: String, extra: [Data] = []) { self.data = data; self.mimeType = mimeType; self.extra = extra }
+        public var count: Int { 1 + extra.count }
+    }
+
+    /// Screen-reading modes: "screen" (whatever they asked) and the four code jobs
+    static let screenModes = ["screen", "screen-bug", "screen-review", "screen-optimize", "screen-explain"]
 
     /// Refinements that may return code (fixing code seen on screen / copied counts)
-    static func allowsCode(_ refinement: String) -> Bool { ["code", "screen", "clipboard"].contains(refinement) }
+    static func allowsCode(_ refinement: String) -> Bool {
+        ["code", "clipboard", "screen", "screen-bug", "screen-review", "screen-optimize"].contains(refinement)
+    }
     /// Refinements that need a long answer budget
-    static func isLong(_ refinement: String) -> Bool { allowsCode(refinement) }
+    static func isLong(_ refinement: String) -> Bool { allowsCode(refinement) || screenModes.contains(refinement) }
 
     public func getStructuredAnswer(question: String, context: String = "", refinement: String = "standard",
                                     attachment: Attachment? = nil) async -> AnswerModel {
@@ -232,6 +242,9 @@ public class TeachingBrain {
         var parts: [[String: Any]] = []
         if let a = attachment {
             parts.append(["inline_data": ["mime_type": a.mimeType, "data": a.data.base64EncodedString()]])
+            for d in a.extra {
+                parts.append(["inline_data": ["mime_type": "image/jpeg", "data": d.base64EncodedString()]])
+            }
         }
         parts.append(["text": text])
         return parts
@@ -277,6 +290,10 @@ public class TeachingBrain {
         return s
     }
 
+    private var screenBase: String {
+        "The attached screenshot(s) show what the other person is showing right now. Read every visible line carefully, refer to specific lines/names you can see, and don't invent code you can't see. Only report problems that are really there: never claim a syntax error or typo unless it is clearly visible, and read the comparison/sort direction exactly as written. "
+    }
+
     /// Plain-English instruction for each refinement button in the UI
     private func refinementInstruction(_ refinement: String) -> String {
         switch refinement {
@@ -284,6 +301,10 @@ public class TeachingBrain {
         case "example": return "Tell it through one concrete, real example, like a short story of something that actually happened."
         case "deeper": return "Go deeper: more technical detail, trade-offs and edge cases, but still in plain spoken language, explained step by step."
         case "screen": return "The attached image is a screenshot of what the other person is showing right now (code, a diagram, an error, a design, a document…). Read it carefully. Answer what they asked about it (the question above); if there is no clear question, say the most useful thing: the bug and how to fix it, or what it shows and what matters. Talk about specific lines/boxes you can see. If the fix is code, put the corrected code in the \"code\" field; otherwise leave code empty."
+        case "screen-bug": return screenBase + "Job: FIND THE BUG. Name the bug(s) by the exact line or expression you see, say in plain words why it breaks and with which input, then the fix. sayThis: how you'd say it out loud, starting with the main bug. keyPoints: one per bug (what, why, fix), most serious first. Put the full corrected code in \"code\" (same language, same style, only the needed changes). If you truly see no bug, say so and mention the riskiest edge case."
+        case "screen-review": return screenBase + "Job: CODE REVIEW, like a senior engineer in a review. Cover, only where it applies: correctness and edge cases, naming and readability, structure/duplication, error handling, performance, security. sayThis: a balanced spoken summary (one good thing, then the most important changes). keyPoints: 3-5 concrete review comments, each pointing at what you see on screen and what to change. Put an improved version in \"code\" only if the changes are worth showing; otherwise leave code empty."
+        case "screen-optimize": return screenBase + "Job: OPTIMIZE. State the current time and space complexity, what makes it slow or wasteful, and a better approach with its new complexity. sayThis: spoken, e.g. 'Right now it's O(n²) because…, we can get it to O(n) by…'. keyPoints: current cost, the bottleneck, the improvement, any trade-off. Put the full optimized code in \"code\" (same language)."
+        case "screen-explain": return screenBase + "Job: EXPLAIN THE CODE so you can walk the interviewer through it. sayThis: what it does overall in 1-2 plain sentences. keyPoints: walk through it in order (inputs, main steps, output), plus its complexity and one notable edge case. Leave code empty."
         case "clipboard": return "The user copied this during the call (shown as the question, or attached as an image). Work out what is needed: if it's code, find the problem or explain it, and put any corrected code in \"code\"; if it's a question or task, answer it; if it's text, explain what matters. Leave code empty when code isn't the answer."
         case "code": return "Write the COMPLETE, working code that answers the question in the \"code\" field — the full solution with imports, function signatures and the main logic, ready to type out. Never truncate or use \"...\". Pick the language the conversation uses (default: the one the interviewer mentioned, else JavaScript/TypeScript). sayThis: 1-2 sentences explaining the approach out loud. keyPoints: how it works step by step, time/space complexity, one edge case. Do not put code inside keyPoints."
         default: return "Give the standard answer."
@@ -304,8 +325,14 @@ public class TeachingBrain {
         request.setValue(geminiAPIKey, forHTTPHeaderField: "x-goog-api-key")
 
         let contextBlock = context.isEmpty ? "" : "Conversation so far:\n\(context)\n\n"
-        let imageNote = attachment != nil && !["screen", "clipboard"].contains(refinement)
-            ? "An image is attached: it's what was on screen or copied, so use it.\n" : ""
+        let isScreen = Self.screenModes.contains(refinement)
+        let n = attachment?.count ?? 0
+        let imageNote: String
+        if isScreen && n > 1 {
+            imageNote = "\(n) screenshots are attached, in the order they were taken within a few seconds. Treat them as ONE view of the same thing (often the same code scrolled, or related screens): combine them and don't repeat yourself.\n"
+        } else if attachment != nil && !isScreen && refinement != "clipboard" {
+            imageNote = "An image is attached: it's what was on screen or copied, so use it.\n"
+        } else { imageNote = "" }
         let promptText = "\(contextBlock)\(imageNote)Question to answer: \"\(question)\"\nInstruction: \(refinementInstruction(refinement))\nSubject: \(currentSubject). Length: \(answerLength).\nReturn valid JSON with sayThis, keyPoints, likelyFollowUp, code, language."
 
         var generationConfig: [String: Any] = [

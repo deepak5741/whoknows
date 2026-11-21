@@ -84,7 +84,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     case previousAnswer, nextAnswer, copyAnswer
     case scrollUp, scrollDown, scrollLeft, scrollRight
     case sessionContext, endSession
-    case readScreen, askClipboard
+    case readScreen, screenBug, screenReview, screenOptimize, screenExplain, askClipboard
     case toggleOverlay, hideShowAnswers, focusMode, shareView, switchLayout
 
     var id: String { rawValue }
@@ -111,6 +111,10 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .sessionContext: return "Session context (resume, role)"
         case .endSession: return "End session"
         case .readScreen: return "Read my screen"
+        case .screenBug: return "Screenshot → find the bug"
+        case .screenReview: return "Screenshot → review the code"
+        case .screenOptimize: return "Screenshot → optimize the code"
+        case .screenExplain: return "Screenshot → explain the code"
         case .askClipboard: return "Answer about what I copied"
         case .toggleOverlay: return "Show / hide overlay"
         case .hideShowAnswers: return "Collapse / expand answers"
@@ -123,6 +127,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     var group: String {
         switch self {
         case .toggleListening, .assist, .muteMe, .muteOthers, .readScreen, .askClipboard: return "Call"
+        case .screenBug, .screenReview, .screenOptimize, .screenExplain: return "Screen"
         case .shorter, .example, .deeper, .code, .followUp, .recap, .previousAnswer, .nextAnswer, .copyAnswer: return "Answers"
         case .scrollUp, .scrollDown, .scrollLeft, .scrollRight: return "Scrolling"
         case .sessionContext, .endSession: return "Window"
@@ -148,6 +153,11 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         // ⌃⌥ + arrows: free in macOS and browsers, so they're safe to use everywhere
         case .readScreen: return KeyCombo(keyCode: 15, modifiers: [.control, .option], key: "R")
         case .askClipboard: return KeyCombo(keyCode: 9, modifiers: [.control, .option], key: "V")
+        // ⌃⌥ + B(ug) / C(ode review) / O(ptimize) / E(xplain)
+        case .screenBug: return KeyCombo(keyCode: 11, modifiers: [.control, .option], key: "B")
+        case .screenReview: return KeyCombo(keyCode: 8, modifiers: [.control, .option], key: "C")
+        case .screenOptimize: return KeyCombo(keyCode: 31, modifiers: [.control, .option], key: "O")
+        case .screenExplain: return KeyCombo(keyCode: 14, modifiers: [.control, .option], key: "E")
         case .scrollUp: return KeyCombo(keyCode: 126, modifiers: [.control, .option], key: "↑")
         case .scrollDown: return KeyCombo(keyCode: 125, modifiers: [.control, .option], key: "↓")
         case .scrollLeft: return KeyCombo(keyCode: 123, modifiers: [.control, .option], key: "←")

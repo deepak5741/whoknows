@@ -217,19 +217,50 @@ extension SelfTest {
         RunLoop.main.run(); exit(0)
     }
 
-    /// WhoKnows --image-ask image.png "question": the Read-screen answer path on a saved image
-    static func imageAsk(_ path: String, _ question: String) -> Never {
-        guard let img = NSImage(contentsOfFile: path), let jpeg = jpegData(img) else { print("can't read image"); exit(1) }
+    /// WhoKnows --image-ask <screen|screen-bug|screen-review|screen-optimize|screen-explain> "question" img1 [img2 …]
+    /// The Read-screen answer path on saved images (several = one 5-second batch)
+    static func imageAsk(_ mode: String, _ question: String, _ paths: [String]) -> Never {
+        let jpegs = paths.compactMap { NSImage(contentsOfFile: $0).flatMap(jpegData) }
+        guard let first = jpegs.first, jpegs.count == paths.count else { print("can't read image"); exit(1) }
         let brain = TeachingBrain()
         Task {
             let t = Date()
-            let a = await brain.getStructuredAnswer(question: question, refinement: "screen",
-                                                    attachment: .init(data: jpeg, mimeType: "image/jpeg"))
-            print(String(format: "%.2fs model=%@ error=%@", Date().timeIntervalSince(t), brain.activeModel ?? "-", brain.lastError ?? "none"))
+            let a = await brain.getStructuredAnswer(question: question, refinement: mode,
+                                                    attachment: .init(data: first, mimeType: "image/jpeg", extra: Array(jpegs.dropFirst())))
+            print(String(format: "[%@] %d image(s) %.2fs model=%@ error=%@", mode, jpegs.count, Date().timeIntervalSince(t), brain.activeModel ?? "-", brain.lastError ?? "none"))
             print("say: \(a.sayThis)")
             a.keyPoints.forEach { print("  • \($0)") }
-            if !a.code.isEmpty { print("code:\n\(a.code)") }
+            print(a.code.isEmpty ? "code: (none)" : "code:\n\(a.code)")
             exit(0)
+        }
+        RunLoop.main.run(); exit(0)
+    }
+
+    /// WhoKnows --debounce-test: two real screenshots 2 s apart → one request with both, then the batch is empty
+    @MainActor static func debounceTest() -> Never {
+        let vm = OverlayViewModel()
+        var ok = true
+        func check(_ l: String, _ c: Bool) { print((c ? "PASS " : "FAIL ") + l); ok = ok && c }
+        let before = vm.qaHistory.count
+        vm.askAboutScreen(.bug)
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            check("1st shot waiting, nothing sent yet", vm.pendingShots == 1 && vm.qaHistory.count == before)
+            vm.askAboutScreen()            // plain Read screen must not override "Find bug"
+            try? await Task.sleep(nanoseconds: 4_000_000_000)   // 6 s after the 1st, ~4 s after the 2nd
+            check("2nd shot joined the batch and restarted the timer", vm.pendingShots == 2 && vm.qaHistory.count == before)
+            check("job stays Find bug", vm.pendingMode == .bug)
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            let e = vm.qaHistory.last
+            check("sent once, as one request", vm.qaHistory.count == before + 1)
+            check("request carries both screenshots", e?.attachment?.count == 2)
+            check("as Find bug", e?.refinement == "screen-bug")
+            check("batch emptied for the next context", vm.pendingShots == 0)
+            vm.askAboutScreen(.explain)
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            check("next screenshot starts a new batch of 1", vm.pendingShots == 1)
+            vm.discardScreenshots()
+            print(ok ? "ALL PASS" : "SOME FAILED"); exit(ok ? 0 : 1)
         }
         RunLoop.main.run(); exit(0)
     }

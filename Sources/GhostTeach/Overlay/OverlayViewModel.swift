@@ -350,24 +350,107 @@ public class OverlayViewModel: ObservableObject {
         return q == "What should I say next?" ? fallback : q
     }
 
-    /// Silent screenshot of the display under the mouse → answer about it
-    public func askAboutScreen() {
+    // ── Read screen: debounced batch ──
+    // Like a JS debounce: each screenshot (shortcut or button) is added to a batch and restarts a
+    // 5-second timer. When the timer runs out, all screenshots in the batch go to the AI together
+    // as one context. The batch is then emptied, so the next screenshot starts a fresh context.
+
+    public enum ScreenMode: String, CaseIterable, Identifiable {
+        case general = "screen", bug = "screen-bug", review = "screen-review", optimize = "screen-optimize", explain = "screen-explain"
+        public var id: String { rawValue }
+        public var label: String {
+            switch self { case .general: return "Read screen"; case .bug: return "Find bug"; case .review: return "Review"
+            case .optimize: return "Optimize"; case .explain: return "Explain" }
+        }
+        public var icon: String {
+            switch self { case .general: return "macwindow"; case .bug: return "ladybug"; case .review: return "checklist"
+            case .optimize: return "bolt"; case .explain: return "text.magnifyingglass" }
+        }
+        var question: String {
+            switch self {
+            case .general: return "What's on the screen? Find the issue or explain what matters."
+            case .bug: return "Find the bug in this code."
+            case .review: return "Review this code."
+            case .optimize: return "Optimize this code."
+            case .explain: return "Explain this code."
+            }
+        }
+        var shortcut: ShortcutAction {
+            switch self { case .general: return .readScreen; case .bug: return .screenBug; case .review: return .screenReview
+            case .optimize: return .screenOptimize; case .explain: return .screenExplain }
+        }
+    }
+
+    public static let screenDebounceSeconds = 5
+    /// Screenshots waiting in the current batch
+    @Published public private(set) var pendingShots = 0
+    /// Seconds left before the batch is answered (0 = no batch)
+    @Published public private(set) var shotCountdown = 0
+    /// What the batch will be answered as; a specific job (Find bug…) wins over plain Read screen
+    @Published public private(set) var pendingMode: ScreenMode = .general
+    private var shots: [Data] = []
+    private var shotTimer: Task<Void, Never>?
+
+    /// Take one silent screenshot and add it to the batch (restarts the 5-second timer)
+    public func askAboutScreen(_ mode: ScreenMode = .general) {
         guard ScreenReader.hasPermission else {
             statusMessage = "Screen reading is off. Turn on Who Knows in \(ScreenPermission.path), then reopen the app. Do it before the call."
             if isCollapsed { toggleCollapsed() }
             return
         }
-        let question = currentAsk(default: "What's on the screen? Find the issue or explain what matters.")
+        if mode != .general || shots.isEmpty { pendingMode = mode }
         Task {
             switch await ScreenReader.capture() {
             case .success(let jpeg):
-                ask(question, refinement: "screen", attachment: .init(data: jpeg, mimeType: "image/jpeg"))
+                shots.append(jpeg)
+                pendingShots = shots.count
+                restartShotTimer()
             case .failure(.noPermission):
                 statusMessage = "Screen reading is off. Turn on Who Knows in \(ScreenPermission.path), then reopen the app."
             case .failure(let e):
                 statusMessage = "Couldn't read the screen (\(e))."
             }
         }
+    }
+
+    /// Change what the waiting batch will be answered as, without taking another screenshot
+    public func setScreenMode(_ mode: ScreenMode) { pendingMode = mode }
+
+    /// Answer the batch right away
+    public func sendScreenshotsNow() { shotTimer?.cancel(); sendShots() }
+
+    /// Dev snapshots only: show a waiting batch without capturing
+    func previewScreenBatch(_ count: Int, _ mode: ScreenMode, countdown: Int) {
+        pendingShots = count; pendingMode = mode; shotCountdown = countdown
+    }
+
+    /// Throw the batch away
+    public func discardScreenshots() {
+        shotTimer?.cancel(); shotTimer = nil
+        shots = []; pendingShots = 0; shotCountdown = 0; pendingMode = .general
+    }
+
+    private func restartShotTimer() {
+        shotTimer?.cancel()
+        shotCountdown = Self.screenDebounceSeconds
+        shotTimer = Task { @MainActor [weak self] in
+            for left in stride(from: Self.screenDebounceSeconds, to: 0, by: -1) {
+                self?.shotCountdown = left
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if Task.isCancelled { return }
+            }
+            self?.sendShots()
+        }
+    }
+
+    private func sendShots() {
+        guard let first = shots.first else { return }
+        let extra = Array(shots.dropFirst())
+        let mode = pendingMode
+        // Empty the batch: the next screenshot starts a new context
+        shots = []; pendingShots = 0; shotCountdown = 0; pendingMode = .general; shotTimer = nil
+        let question = mode == .general ? currentAsk(default: mode.question) : mode.question
+        ask(question, refinement: mode.rawValue, attachment: .init(data: first, mimeType: "image/jpeg", extra: extra))
     }
 
     /// Answer about what the user copied during this session (text or image)

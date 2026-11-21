@@ -211,7 +211,9 @@ class OverlayWindowController {
             }),
             ("setup-light", { self.viewModel.isDarkTheme = false }),
             ("compact", { vm.showSessionSetup = false; self.viewModel.isDarkTheme = true }),
-            ("compact-light", { self.viewModel.isDarkTheme = false }),
+            ("compact-screen-batch", { vm.previewScreenBatch(2, .bug, countdown: 3) }),
+            ("full-screen-batch", { vm.isCompactStyle = false }),
+            ("compact-light", { vm.isCompactStyle = true; vm.previewScreenBatch(0, .general, countdown: 0); self.viewModel.isDarkTheme = false }),
             ("compact-hidden", { self.viewModel.isDarkTheme = true; self.viewModel.toggleCollapsed() }),
             ("shortcuts", {
                 // Render the shortcut editor on its own (it sits at the bottom of Settings)

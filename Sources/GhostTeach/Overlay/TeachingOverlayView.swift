@@ -441,6 +441,9 @@ struct ContentColumn: View {
                 EmptyStateView(vm: vm)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            if ScreenBar.isVisible(vm) {
+                ScreenBar(vm: vm).padding(.horizontal, 16).padding(.bottom, 10)
+            }
             if vm.isRecording || !vm.liveRound.isEmpty {
                 LiveRoundView(vm: vm, maxHeight: vm.selectedEntry == nil ? 220 : 110)
                     .padding(.horizontal, 12)
@@ -1183,7 +1186,7 @@ struct ShortcutEditor: View {
     @ObservedObject private var store = ShortcutStore.shared
     @Environment(\.wk) private var t
 
-    private let groups = ["Call", "Answers", "Scrolling", "Window"]
+    private let groups = ["Call", "Screen", "Answers", "Scrolling", "Window"]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
