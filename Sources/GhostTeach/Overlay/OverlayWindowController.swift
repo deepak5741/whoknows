@@ -201,8 +201,16 @@ class OverlayWindowController {
                     self.scrollAnswer(dx: 1, dy: 0); self.scrollAnswer(dx: 1, dy: 0)
                 }
             }),
-            ("setup", { vm.showSessionSetup = true }),
-            ("compact", { vm.showSessionSetup = false }),
+            ("setup-empty", { vm.showSessionSetup = true; SessionContext.shared.showPreview(items: [], notes: "") }),
+            ("setup", {
+                SessionContext.shared.showPreview(items: [
+                    ContextItem(name: "Arjun_Mehta_Resume.pdf", kind: "PDF", text: String(repeating: "x", count: 2400)),
+                    ContextItem(name: "Senior_Frontend_JD.docx", kind: "Word", text: String(repeating: "x", count: 1300)),
+                    ContextItem(name: "team-org-chart.png", kind: "Image", text: "x", note: "Read with OCR"),
+                ], notes: "Role: Senior Frontend Engineer\nCompany: PayNest, final round with the CTO\nKeep answers short and simple.")
+            }),
+            ("setup-light", { self.viewModel.isDarkTheme = false }),
+            ("compact", { vm.showSessionSetup = false; self.viewModel.isDarkTheme = true }),
             ("compact-light", { self.viewModel.isDarkTheme = false }),
             ("compact-hidden", { self.viewModel.isDarkTheme = true; self.viewModel.toggleCollapsed() }),
             ("shortcuts", {

@@ -83,7 +83,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     case shorter, example, deeper, code, followUp, recap
     case previousAnswer, nextAnswer, copyAnswer
     case scrollUp, scrollDown, scrollLeft, scrollRight
-    case sessionContext
+    case sessionContext, endSession
     case toggleOverlay, hideShowAnswers, focusMode, shareView, switchLayout
 
     var id: String { rawValue }
@@ -108,6 +108,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .scrollLeft: return "Scroll code left"
         case .scrollRight: return "Scroll code right"
         case .sessionContext: return "Session context (resume, role)"
+        case .endSession: return "End session"
         case .toggleOverlay: return "Show / hide overlay"
         case .hideShowAnswers: return "Collapse / expand answers"
         case .focusMode: return "Focus mode (solid background)"
@@ -121,7 +122,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .toggleListening, .assist, .muteMe, .muteOthers: return "Call"
         case .shorter, .example, .deeper, .code, .followUp, .recap, .previousAnswer, .nextAnswer, .copyAnswer: return "Answers"
         case .scrollUp, .scrollDown, .scrollLeft, .scrollRight: return "Scrolling"
-        case .sessionContext: return "Window"
+        case .sessionContext, .endSession: return "Window"
         case .toggleOverlay, .hideShowAnswers, .focusMode, .shareView, .switchLayout: return "Window"
         }
     }
@@ -146,7 +147,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .scrollDown: return KeyCombo(keyCode: 125, modifiers: [.control, .option], key: "↓")
         case .scrollLeft: return KeyCombo(keyCode: 123, modifiers: [.control, .option], key: "←")
         case .scrollRight: return KeyCombo(keyCode: 124, modifiers: [.control, .option], key: "→")
-        case .followUp, .recap, .copyAnswer, .hideShowAnswers, .switchLayout, .sessionContext: return nil
+        case .followUp, .recap, .copyAnswer, .hideShowAnswers, .switchLayout, .sessionContext, .endSession: return nil
         }
     }
 }

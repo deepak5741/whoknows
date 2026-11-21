@@ -328,6 +328,7 @@ struct HeaderBar: View {
     @ObservedObject var vm: OverlayViewModel
     let wide: Bool
     @Environment(\.wk) private var t
+    @State private var confirmEnd = false
 
     var body: some View {
         HStack(spacing: 6) {
@@ -341,6 +342,19 @@ struct HeaderBar: View {
             IconButton(systemName: vm.isRecording ? "stop.fill" : "mic.fill",
                        help: keyHelp(vm.isRecording ? "Stop listening" : "Start listening", .toggleListening),
                        tint: vm.isRecording ? Color(hex: 0xEF4444) : nil) { vm.toggleRecording() }
+            if !vm.showSessionSetup {
+                if confirmEnd {
+                    Text("End session?").font(.system(size: 12, weight: .medium)).foregroundColor(t.text2)
+                    Button("End") { confirmEnd = false; vm.endSession() }
+                        .buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundColor(.white)
+                        .padding(.horizontal, 10).frame(height: 24).background(Capsule().fill(Color(hex: 0xEF4444)))
+                    Button("Cancel") { confirmEnd = false }
+                        .buttonStyle(.plain).font(.system(size: 12, weight: .medium)).foregroundColor(t.text)
+                        .padding(.horizontal, 10).frame(height: 24).background(Capsule().fill(t.chip))
+                } else {
+                    IconButton(systemName: "power", help: keyHelp("End this session", .endSession)) { confirmEnd = true }
+                }
+            }
             IconButton(systemName: vm.isDarkTheme ? "sun.max" : "moon",
                        help: vm.isDarkTheme ? "Switch to light mode" : "Switch to dark mode") { vm.toggleTheme() }
             if !wide {

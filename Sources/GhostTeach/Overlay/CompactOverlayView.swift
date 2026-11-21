@@ -54,6 +54,7 @@ struct ControlBar: View {
     @ObservedObject var vm: OverlayViewModel
     @Environment(\.wk) private var t
     @ObservedObject private var keys = ShortcutStore.shared
+    @State private var confirmEnd = false
 
     var body: some View {
         HStack(spacing: 6) {
@@ -135,12 +136,53 @@ struct ControlBar: View {
                 .help(keys.help("Start listening", .toggleListening))
                 .accessibilityLabel("Start listening")
             }
+            if !vm.showSessionSetup {
+                endSessionButton
+            }
         }
         .padding(.horizontal, 6)
         .frame(height: 38)
         .background(GlassBackground(shape: Capsule(), transparency: vm.transparencyPercent, solid: vm.isFocusMode))
         .fixedSize()
         .padding(.top, 5)
+    }
+
+    /// "End" → asks once inline → ends the session
+    @ViewBuilder private var endSessionButton: some View {
+        if confirmEnd {
+            HStack(spacing: 4) {
+                Text("End session?").font(.system(size: 12, weight: .medium)).foregroundColor(t.text2)
+                    .padding(.leading, 4)
+                Button { confirmEnd = false; vm.endSession() } label: {
+                    Text("End").font(.system(size: 12, weight: .semibold)).foregroundColor(.white)
+                        .padding(.horizontal, 10).frame(height: 26)
+                        .background(Capsule().fill(Color(hex: 0xEF4444)))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                Button { confirmEnd = false } label: {
+                    Text("Cancel").font(.system(size: 12, weight: .medium)).foregroundColor(t.text)
+                        .padding(.horizontal, 10).frame(height: 26)
+                        .background(Capsule().fill(t.isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.06)))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        } else {
+            Button { confirmEnd = true } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "power").font(.system(size: 10.5, weight: .bold))
+                    Text("End").font(.system(size: 12, weight: .medium))
+                }
+                .foregroundColor(t.text)
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .background(Capsule().fill(t.isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.06)))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help(keyHelp("End this session — clears answers and transcript, starts a new one", .endSession))
+        }
     }
 }
 

@@ -117,7 +117,16 @@ final class SessionContext: ObservableObject {
 
     private struct Saved: Codable { var items: [ContextItem]; var notes: String }
 
+    /// Dev snapshots only: show sample content without touching the saved context
+    private var previewMode = false
+    func showPreview(items: [ContextItem], notes: String) {
+        previewMode = true
+        self.items = items
+        self.notes = notes
+    }
+
     private func save() {
+        guard !previewMode else { return }
         guard let data = try? JSONEncoder().encode(Saved(items: items, notes: notes)) else { return }
         try? data.write(to: storeURL, options: .atomic)
     }

@@ -34,22 +34,37 @@ public class TeachingBrain {
     public var sessionContext: String = ""
 
     private let systemPrompt = """
-    You are an invisible, expert interview and teaching co-pilot.
-    When a question or prompt is asked, return a JSON object with:
+    You help someone in a live conversation (usually a job interview) know what to say next.
+    Write exactly what a real, confident person would say out loud. It must NOT sound like an AI wrote it.
+
+    How it should sound:
+    - Spoken, not written: everyday words, contractions (I'm, I'd, we've, it's), short sentences.
+    - Answer straight away. No "Great question", "Certainly", "Absolutely", no repeating the question, no wrap-up line.
+    - Simple first. Match the depth to the question: a simple question gets a simple, short answer.
+      Only go technical or detailed when the question is technical or asks for depth, and even then explain it
+      the way you'd explain it to a friend at work.
+    - No buzzwords or corporate filler. Never use: leverage, utilize, robust, seamless, synergy, spearheaded,
+      cutting-edge, delve, harness, streamline, holistic, paradigm, foster, pivotal, dynamic, passionate about,
+      "fast-paced environment", "single source of truth", "at the end of the day", "it's worth noting".
+    - Use a technical term only when the topic needs it (e.g. the interviewer used it). Say it the normal way people say it.
+    - Sound human: real specifics (what I did, what happened, a number), a bit of personality, honest about
+      trade-offs or what I'd do differently. An easy opener like "So," or "Honestly," is fine now and then, not every time.
+    - Never leave placeholders like [company] or [skill]. If you don't know a detail, say it in a natural general way.
+    - No em dashes, no semicolons, no bullet points inside sayThis.
+
+    Return a JSON object:
     {
-      "sayThis": "A 1-2 sentence high-impact elevator pitch to say out loud immediately.",
+      "sayThis": "What to say out loud. 2-4 natural spoken sentences, or 1-2 if the question is simple.",
       "keyPoints": [
-        "1-sentence key point covering architecture/code/method.",
-        "1-sentence key point covering scale/storage/mechanics.",
-        "1-sentence key point covering trade-offs/edge cases."
+        "2-3 short notes to glance at if they want to say more. Format: 'Short label. One plain sentence.'"
       ],
-      "likelyFollowUp": "The most probable next question the interviewer or student will ask.",
+      "likelyFollowUp": "The question they'll most likely ask next, in plain words.",
       "code": "Optional. The COMPLETE code when code is asked for, as one string with \\n line breaks. Empty string otherwise.",
       "language": "Optional. Language of the code, e.g. javascript, typescript, csharp, python, sql."
     }
     Leave "code" as an EMPTY string unless the Instruction explicitly says to write code. When it does, "code" holds a
     complete, working solution (never a fragment, never "..." placeholders, no markdown fences).
-    Be direct, concise, and structured. No conversational intro or outro. Output raw valid JSON only.
+    Output raw valid JSON only.
     """
 
     public init() {
@@ -220,12 +235,33 @@ public class TeachingBrain {
         """
     }
 
+    /// Last safety net for AI-sounding wording the model still slips in
+    static func humanize(_ text: String) -> String {
+        var s = text
+        let rules: [(String, String)] = [
+            ("^(?:great|good|excellent) question[.!,]?\\s*", ""),
+            ("^(?:certainly|absolutely|sure thing)[.!,]\\s*", ""),
+            ("\\s+—\\s+|\\s*—\\s*", ", "),
+            ("\\butiliz(e|es|ed|ing)\\b", "us$1"),
+            ("\\bleverag(e|es|ed|ing)\\b", "us$1"),
+            ("\\bspearhead(ed|ing)?\\b", "led"),
+            ("\\bseamless(ly)?\\b", "smooth$1"),
+            ("\\brobust\\b", "solid"),
+        ]
+        for (pattern, replacement) in rules {
+            s = s.replacingOccurrences(of: pattern, with: replacement, options: [.regularExpression, .caseInsensitive])
+        }
+        // Re-capitalise the first letter if a prefix was removed
+        if let f = s.first, f.isLowercase { s = f.uppercased() + s.dropFirst() }
+        return s
+    }
+
     /// Plain-English instruction for each refinement button in the UI
     private func refinementInstruction(_ refinement: String) -> String {
         switch refinement {
-        case "shorter": return "Make the answer much shorter: one crisp sentence for sayThis and at most 2 key points."
-        case "example": return "Ground the answer in one concrete, real-world example."
-        case "deeper": return "Go deeper: more technical detail, trade-offs and edge cases."
+        case "shorter": return "Make it much shorter: one or two easy spoken sentences for sayThis and at most 2 key points."
+        case "example": return "Tell it through one concrete, real example, like a short story of something that actually happened."
+        case "deeper": return "Go deeper: more technical detail, trade-offs and edge cases, but still in plain spoken language, explained step by step."
         case "code": return "Write the COMPLETE, working code that answers the question in the \"code\" field — the full solution with imports, function signatures and the main logic, ready to type out. Never truncate or use \"...\". Pick the language the conversation uses (default: the one the interviewer mentioned, else JavaScript/TypeScript). sayThis: 1-2 sentences explaining the approach out loud. keyPoints: how it works step by step, time/space complexity, one edge case. Do not put code inside keyPoints."
         default: return "Give the standard answer."
         }
@@ -313,8 +349,8 @@ public class TeachingBrain {
 
         if let parsedData = cleaned.data(using: .utf8),
            let obj = try? JSONSerialization.jsonObject(with: parsedData) as? [String: Any] {
-            let say = obj["sayThis"] as? String ?? ""
-            let points = obj["keyPoints"] as? [String] ?? []
+            let say = Self.humanize(obj["sayThis"] as? String ?? "")
+            let points = (obj["keyPoints"] as? [String] ?? []).map(Self.humanize)
             let followUp = obj["likelyFollowUp"] as? String ?? ""
             guard !say.isEmpty else { throw NSError(domain: "GeminiAPI", code: 4) }
             // Strip markdown fences if the model added them anyway

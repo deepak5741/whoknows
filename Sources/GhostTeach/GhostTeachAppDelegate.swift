@@ -79,6 +79,9 @@ class GhostTeachAppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(NSMenuItem(title: "Show Overlay (Tab+S twice)", action: #selector(showOverlay), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Hide Overlay (Tab+H)", action: #selector(hideOverlay), keyEquivalent: ""))
         menu.addItem(NSMenuItem.separator())
+        let end = NSMenuItem(title: "End Session", action: #selector(endSessionFromMenu), keyEquivalent: "")
+        end.target = self
+        menu.addItem(end)
         let edit = NSMenuItem(title: "Change Shortcuts…", action: #selector(openShortcutSettings), keyEquivalent: "")
         edit.target = self
         menu.addItem(edit)
@@ -231,6 +234,11 @@ class GhostTeachAppDelegate: NSObject, NSApplicationDelegate {
         overlayController.model.toggleRecording()
     }
 
+    @objc func endSessionFromMenu() {
+        overlayController.showOverlay()
+        overlayController.model.endSession()
+    }
+
     @objc func openShortcutSettings() {
         overlayController.showOverlay()
         overlayController.model.openSettings()
@@ -264,6 +272,7 @@ class GhostTeachAppDelegate: NSObject, NSApplicationDelegate {
         case .scrollLeft: overlayController.scrollAnswer(dx: -1, dy: 0)
         case .scrollRight: overlayController.scrollAnswer(dx: 1, dy: 0)
         case .sessionContext: overlayController.showOverlay(); vm.openSessionSetup()
+        case .endSession: overlayController.showOverlay(); vm.endSession()
         }
     }
 }

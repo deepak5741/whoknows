@@ -629,6 +629,24 @@ public class OverlayViewModel: ObservableObject {
 
     public func closeSessionSetup() { showSessionSetup = false }
 
+    /// End this call: stop listening, clear answers + transcript, back to the setup
+    /// screen for the next session (files stay listed there so they can be reused or cleared).
+    public func endSession() {
+        stopSession()
+        qaHistory.removeAll()
+        selectedIndex = 0
+        dialogueList.removeAll()
+        userInputText = ""
+        statusMessage = nil
+        sessionDuration = 0
+        isMuted = false
+        isOthersMuted = false
+        showSettings = false
+        showHistory = false
+        if isCollapsed { toggleCollapsed() }
+        showSessionSetup = true
+    }
+
     public func openSettings() {
         setCompactStyle(false)
         if isCollapsed { toggleCollapsed() }
