@@ -30,6 +30,7 @@ struct WhoKnowsApp {
         if let i = args.firstIndex(of: "--image-ask"), i + 3 < args.count {
             SelfTest.imageAsk(args[i + 1], args[i + 2], Array(args[(i + 3)...]))
         }
+        if args.contains("--screen-probe") { SelfTest.screenProbe() }
         if args.contains("--debounce-test") {
             MainActor.assumeIsolated { SelfTest.debounceTest() }
         }

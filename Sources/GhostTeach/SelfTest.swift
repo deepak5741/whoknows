@@ -1,3 +1,4 @@
+import ScreenCaptureKit
 import Foundation
 import AVFoundation
 import AppKit
@@ -281,5 +282,24 @@ extension SelfTest {
         check("our own Copy button is ignored", ClipboardWatcher.shared.copiedThisSession() == nil)
         pb.clearContents(); if let saved { pb.setString(saved, forType: .string) }   // restore
         print(ok ? "ALL PASS" : "SOME FAILED"); exit(ok ? 0 : 1)
+    }
+}
+
+@available(macOS 14.2, *)
+extension SelfTest {
+    /// WhoKnows --screen-probe: ask ScreenCaptureKit directly, ignoring the quick preflight check
+    static func screenProbe() -> Never {
+        print("preflight: \(CGPreflightScreenCaptureAccess())")
+        Task {
+            do {
+                let c = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                print("ScreenCaptureKit OK: \(c.displays.count) display(s)")
+            } catch {
+                let e = error as NSError
+                print("ScreenCaptureKit refused: \(e.domain) \(e.code) \(e.localizedDescription)")
+            }
+            exit(0)
+        }
+        RunLoop.main.run(); exit(0)
     }
 }
