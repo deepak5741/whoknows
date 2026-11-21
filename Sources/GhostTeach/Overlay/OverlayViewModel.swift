@@ -394,7 +394,7 @@ public class OverlayViewModel: ObservableObject {
     /// Take one silent screenshot and add it to the batch (restarts the 5-second timer)
     public func askAboutScreen(_ mode: ScreenMode = .general) {
         guard ScreenReader.hasPermission else {
-            statusMessage = "Screen reading is off. Turn on Who Knows in \(ScreenPermission.path), then reopen the app. Do it before the call."
+            statusMessage = "Screen reading is off. Turn on Who Knows in \(ScreenPermission.path), then reopen the app. If it's already on, remove it with − and allow it again (the old switch is from a previous version)."
             if isCollapsed { toggleCollapsed() }
             return
         }

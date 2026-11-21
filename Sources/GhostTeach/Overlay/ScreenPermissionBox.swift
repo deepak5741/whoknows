@@ -24,6 +24,7 @@ struct ScreenPermissionBox: View {
                     step(1, "Click Allow. macOS shows a prompt or opens Settings.")
                     step(2, "In \(ScreenPermission.path), switch on Who Knows. Not in the list? Click + and pick Who Knows in Applications.")
                     step(3, "Click Reopen. macOS only applies the switch after a restart.")
+                    step(4, "Switch already ON but this still says off? That switch is left over from an older version. Select Who Knows in the list, click − to remove it, then do steps 1–3 again.")
                 }
                 HStack(spacing: 8) {
                     Button("Allow") { ScreenPermission.allow(); allowed = ScreenPermission.granted }
@@ -34,7 +35,7 @@ struct ScreenPermissionBox: View {
                         .buttonStyle(SecondaryButtonStyle(height: 28))
                 }
                 if !compact {
-                    Text("Do this before the call: the macOS prompt could show on a shared screen. Already on but still not working (for example after an update)? Switch it off and on again, then reopen.")
+                    Text("Do this before the call: the macOS prompt could show on a shared screen. From this version on, updates keep the permission.")
                         .font(.system(size: 11)).foregroundColor(t.text3)
                         .fixedSize(horizontal: false, vertical: true)
                 }

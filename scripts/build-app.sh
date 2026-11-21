@@ -18,8 +18,11 @@ cp "Resources/Info.plist" "$APP/Contents/Info.plist"
 cp "Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp "Resources/AppLogo.png" "$APP/Contents/Resources/AppLogo.png"
 
-# Ad-hoc sign so macOS keeps permission grants tied to this bundle id
-codesign --force --deep --sign - "$APP"
+# Ad-hoc sign with a FIXED designated requirement (the bundle id).
+# Without -r, an ad-hoc signature's requirement is the build's hash, which changes on every
+# build, so macOS forgets Screen Recording / Microphone permission after each update
+# (the switch stays ON in System Settings but belongs to the old build).
+codesign --force --deep --sign - -r='designated => identifier "com.deepakrawat.WhoKnows"' "$APP"
 echo "✓ Built $APP"
 
 if [[ "${1:-}" != "--no-install" ]]; then
