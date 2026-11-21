@@ -198,3 +198,57 @@ extension SelfTest {
         exit(0)
     }
 }
+
+@available(macOS 14.2, *)
+extension SelfTest {
+    /// WhoKnows --screen-test [out.jpg]: permission check + one capture
+    static func screenTest(out: String?) -> Never {
+        print("permission: \(ScreenReader.hasPermission)")
+        Task {
+            let t = Date()
+            switch await ScreenReader.capture() {
+            case .success(let data):
+                print(String(format: "captured %d KB in %.2fs", data.count / 1024, Date().timeIntervalSince(t)))
+                if let out { try? data.write(to: URL(fileURLWithPath: out)); print("saved \(out)") }
+            case .failure(let e): print("capture failed: \(e)")
+            }
+            exit(0)
+        }
+        RunLoop.main.run(); exit(0)
+    }
+
+    /// WhoKnows --image-ask image.png "question": the Read-screen answer path on a saved image
+    static func imageAsk(_ path: String, _ question: String) -> Never {
+        guard let img = NSImage(contentsOfFile: path), let jpeg = jpegData(img) else { print("can't read image"); exit(1) }
+        let brain = TeachingBrain()
+        Task {
+            let t = Date()
+            let a = await brain.getStructuredAnswer(question: question, refinement: "screen",
+                                                    attachment: .init(data: jpeg, mimeType: "image/jpeg"))
+            print(String(format: "%.2fs model=%@ error=%@", Date().timeIntervalSince(t), brain.activeModel ?? "-", brain.lastError ?? "none"))
+            print("say: \(a.sayThis)")
+            a.keyPoints.forEach { print("  • \($0)") }
+            if !a.code.isEmpty { print("code:\n\(a.code)") }
+            exit(0)
+        }
+        RunLoop.main.run(); exit(0)
+    }
+
+    /// WhoKnows --clipboard-test: only copies made after the session start are read
+    @MainActor static func clipboardTest() -> Never {
+        let pb = NSPasteboard.general
+        let saved = pb.string(forType: .string)
+        var ok = true
+        func check(_ l: String, _ c: Bool) { print((c ? "PASS " : "FAIL ") + l); ok = ok && c }
+        pb.clearContents(); pb.setString("copied BEFORE the session", forType: .string)
+        ClipboardWatcher.shared.beginSession()
+        check("old clipboard is ignored", ClipboardWatcher.shared.copiedThisSession() == nil)
+        pb.clearContents(); pb.setString("function add(a, b) { return a - b }", forType: .string)
+        if case .text(let s)? = ClipboardWatcher.shared.copiedThisSession() { check("new copy is read", s.contains("a - b")) }
+        else { check("new copy is read", false) }
+        pb.clearContents(); pb.setString("Who Knows answer", forType: .string); ClipboardWatcher.shared.markOwnCopy()
+        check("our own Copy button is ignored", ClipboardWatcher.shared.copiedThisSession() == nil)
+        pb.clearContents(); if let saved { pb.setString(saved, forType: .string) }   // restore
+        print(ok ? "ALL PASS" : "SOME FAILED"); exit(ok ? 0 : 1)
+    }
+}

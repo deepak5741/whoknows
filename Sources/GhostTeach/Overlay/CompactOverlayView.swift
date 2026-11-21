@@ -334,6 +334,7 @@ struct CodeBlock: View {
                 Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(code, forType: .string)
+                    ClipboardWatcher.shared.markOwnCopy()
                     copied = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
                 } label: {
@@ -493,6 +494,12 @@ struct QuickActions: View {
     private func row(full: Bool, busy: Bool, hasAnswer: Bool) -> some View {
         HStack(spacing: 6) {
             action("sparkles", "Assist", help: keys.help("What should I say?", .assist)) { vm.requestWhatShouldISay() }
+            dot
+            action("macwindow", "Screen", help: keys.help("Read my screen and answer about it", .readScreen)) { vm.askAboutScreen() }
+                .disabled(busy)
+            dot
+            action("doc.on.clipboard", "Copied", help: keys.help("Answer about what I copied this session", .askClipboard)) { vm.askAboutClipboard() }
+                .disabled(busy)
             dot
             action("text.bubble", "Follow-up", help: keys.help("Prep the likely follow-up", .followUp)) { vm.prepFollowUp() }
                 .disabled(!hasAnswer || busy)

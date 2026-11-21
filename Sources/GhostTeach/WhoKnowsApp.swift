@@ -23,6 +23,16 @@ struct WhoKnowsApp {
         if let i = args.firstIndex(of: "--context-ask"), i + 1 < args.count {
             SelfTest.contextAsk(args[i + 1], files: Array(args[(i + 2)...]))
         }
+        if args.contains("--screen-test") {
+            let i = args.firstIndex(of: "--screen-test")!
+            SelfTest.screenTest(out: i + 1 < args.count ? args[i + 1] : nil)
+        }
+        if let i = args.firstIndex(of: "--image-ask"), i + 2 < args.count {
+            SelfTest.imageAsk(args[i + 1], args[i + 2])
+        }
+        if args.contains("--clipboard-test") {
+            MainActor.assumeIsolated { SelfTest.clipboardTest() }
+        }
         if args.contains("--shortcut-test") {
             MainActor.assumeIsolated { SelfTest.shortcutTest() }
         }

@@ -158,11 +158,21 @@ public class TeachingBrain {
         return patterns.contains { q.range(of: $0, options: .regularExpression) != nil }
     }
 
-    public func getStructuredAnswer(question: String, context: String = "", refinement: String = "standard") async -> AnswerModel {
+    /// An image sent along with the question (screenshot, copied image)
+    public struct Attachment: Equatable { public let data: Data; public let mimeType: String
+        public init(data: Data, mimeType: String) { self.data = data; self.mimeType = mimeType } }
+
+    /// Refinements that may return code (fixing code seen on screen / copied counts)
+    static func allowsCode(_ refinement: String) -> Bool { ["code", "screen", "clipboard"].contains(refinement) }
+    /// Refinements that need a long answer budget
+    static func isLong(_ refinement: String) -> Bool { allowsCode(refinement) }
+
+    public func getStructuredAnswer(question: String, context: String = "", refinement: String = "standard",
+                                    attachment: Attachment? = nil) async -> AnswerModel {
         // Code appears only when asked for: the Code button / ⌘4, or the question directly asks for it
         let refinement = (refinement == "standard" && Self.explicitlyAsksForCode(question)) ? "code" : refinement
         if !geminiAPIKey.isEmpty {
-            if let answer = await askGemini(question: question, context: context, refinement: refinement) {
+            if let answer = await askGemini(question: question, context: context, refinement: refinement, attachment: attachment) {
                 lock.withLock { _lastError = nil }
                 return answer
             }
@@ -175,7 +185,7 @@ public class TeachingBrain {
 
     private enum Outcome { case answer(AnswerModel, String), failed, hedge }
 
-    private func askGemini(question: String, context: String, refinement: String) async -> AnswerModel? {
+    private func askGemini(question: String, context: String, refinement: String, attachment: Attachment?) async -> AnswerModel? {
         let models = orderedModels()
         guard !models.isEmpty else { lock.withLock { _lastError = "No Gemini model available for this key" }; return nil }
 
@@ -187,7 +197,8 @@ public class TeachingBrain {
                 let model = models[next]; next += 1; inFlight += 1
                 group.addTask {
                     do {
-                        let a = try await self.callGeminiStructured(model: model, question: question, context: context, refinement: refinement)
+                        let a = try await self.callGeminiStructured(model: model, question: question, context: context,
+                                                                    refinement: refinement, attachment: attachment)
                         return .answer(a, model)
                     } catch { return .failed }
                 }
@@ -195,7 +206,7 @@ public class TeachingBrain {
             }
             _ = launch()
             // Code answers are long, so give the first model more time before racing another
-            let hedgeAfter: UInt64 = refinement == "code" ? 9_000_000_000 : 3_500_000_000
+            let hedgeAfter: UInt64 = Self.isLong(refinement) ? 9_000_000_000 : 3_500_000_000
             group.addTask { try? await Task.sleep(nanoseconds: hedgeAfter); return .hedge }
 
             for await outcome in group {
@@ -214,6 +225,16 @@ public class TeachingBrain {
             }
             return nil
         }
+    }
+
+    /// Text part + optional inline image
+    private func userParts(_ text: String, _ attachment: Attachment?) -> [[String: Any]] {
+        var parts: [[String: Any]] = []
+        if let a = attachment {
+            parts.append(["inline_data": ["mime_type": a.mimeType, "data": a.data.base64EncodedString()]])
+        }
+        parts.append(["text": text])
+        return parts
     }
 
     /// Base prompt + the session context (resume, role, notes) when there is one
@@ -262,28 +283,33 @@ public class TeachingBrain {
         case "shorter": return "Make it much shorter: one or two easy spoken sentences for sayThis and at most 2 key points."
         case "example": return "Tell it through one concrete, real example, like a short story of something that actually happened."
         case "deeper": return "Go deeper: more technical detail, trade-offs and edge cases, but still in plain spoken language, explained step by step."
+        case "screen": return "The attached image is a screenshot of what the other person is showing right now (code, a diagram, an error, a design, a document…). Read it carefully. Answer what they asked about it (the question above); if there is no clear question, say the most useful thing: the bug and how to fix it, or what it shows and what matters. Talk about specific lines/boxes you can see. If the fix is code, put the corrected code in the \"code\" field; otherwise leave code empty."
+        case "clipboard": return "The user copied this during the call (shown as the question, or attached as an image). Work out what is needed: if it's code, find the problem or explain it, and put any corrected code in \"code\"; if it's a question or task, answer it; if it's text, explain what matters. Leave code empty when code isn't the answer."
         case "code": return "Write the COMPLETE, working code that answers the question in the \"code\" field — the full solution with imports, function signatures and the main logic, ready to type out. Never truncate or use \"...\". Pick the language the conversation uses (default: the one the interviewer mentioned, else JavaScript/TypeScript). sayThis: 1-2 sentences explaining the approach out loud. keyPoints: how it works step by step, time/space complexity, one edge case. Do not put code inside keyPoints."
         default: return "Give the standard answer."
         }
     }
 
     // ── Real Gemini API Integration ──
-    private func callGeminiStructured(model: String, question: String, context: String, refinement: String) async throws -> AnswerModel {
+    private func callGeminiStructured(model: String, question: String, context: String, refinement: String,
+                                      attachment: Attachment? = nil) async throws -> AnswerModel {
         guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent") else {
             throw URLError(.badURL)
         }
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = refinement == "code" ? 40 : 20
+        request.timeoutInterval = Self.isLong(refinement) ? 40 : 20
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(geminiAPIKey, forHTTPHeaderField: "x-goog-api-key")
 
         let contextBlock = context.isEmpty ? "" : "Conversation so far:\n\(context)\n\n"
-        let promptText = "\(contextBlock)Question to answer: \"\(question)\"\nInstruction: \(refinementInstruction(refinement))\nSubject: \(currentSubject). Length: \(answerLength).\nReturn valid JSON with sayThis, keyPoints, likelyFollowUp, code, language."
+        let imageNote = attachment != nil && !["screen", "clipboard"].contains(refinement)
+            ? "An image is attached: it's what was on screen or copied, so use it.\n" : ""
+        let promptText = "\(contextBlock)\(imageNote)Question to answer: \"\(question)\"\nInstruction: \(refinementInstruction(refinement))\nSubject: \(currentSubject). Length: \(answerLength).\nReturn valid JSON with sayThis, keyPoints, likelyFollowUp, code, language."
 
         var generationConfig: [String: Any] = [
-            "maxOutputTokens": refinement == "code" ? 8192 : 2048,   // long code must not be cut off
+            "maxOutputTokens": Self.isLong(refinement) ? 8192 : 2048,   // long code must not be cut off
             "temperature": 0.2,
             "response_mime_type": "application/json"
         ]
@@ -296,7 +322,7 @@ public class TeachingBrain {
 
         let requestBody: [String: Any] = [
             "system_instruction": ["parts": [["text": systemInstruction()]]],
-            "contents": [["role": "user", "parts": [["text": promptText]]]],
+            "contents": [["role": "user", "parts": userParts(promptText, attachment)]],
             "generationConfig": generationConfig
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: requestBody)
@@ -329,7 +355,8 @@ public class TeachingBrain {
             }
             // A thinking-config rejection is worth one immediate retry without it
             if status == 400, lock.withLock({ noThinkingConfig.contains(model) }), !skipThinking {
-                return try await callGeminiStructured(model: model, question: question, context: context, refinement: refinement)
+                return try await callGeminiStructured(model: model, question: question, context: context,
+                                                      refinement: refinement, attachment: attachment)
             }
             throw NSError(domain: "GeminiAPI", code: status, userInfo: [NSLocalizedDescriptionKey: message])
         }
@@ -360,7 +387,7 @@ public class TeachingBrain {
                 .trimmingCharacters(in: .newlines)
             let language = (obj["language"] as? String ?? "").trimmingCharacters(in: .whitespaces)
             // Never show code that wasn't asked for
-            guard refinement == "code" else {
+            guard Self.allowsCode(refinement) else {
                 return AnswerModel(sayThis: say, keyPoints: points, likelyFollowUp: followUp)
             }
             return AnswerModel(sayThis: say, keyPoints: points, likelyFollowUp: followUp, code: code, codeLanguage: language)

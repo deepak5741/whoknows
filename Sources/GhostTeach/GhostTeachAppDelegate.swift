@@ -273,6 +273,8 @@ class GhostTeachAppDelegate: NSObject, NSApplicationDelegate {
         case .scrollRight: overlayController.scrollAnswer(dx: 1, dy: 0)
         case .sessionContext: overlayController.showOverlay(); vm.openSessionSetup()
         case .endSession: overlayController.showOverlay(); vm.endSession()
+        case .readScreen: vm.askAboutScreen()          // no focus change, no sound
+        case .askClipboard: vm.askAboutClipboard()
         }
     }
 }

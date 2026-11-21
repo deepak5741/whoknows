@@ -50,6 +50,8 @@ public struct QAEntry: Identifiable, Equatable {
     public var answer: AnswerModel?
     public var isLoading: Bool
     public var refinement: String = "standard"
+    /// Screenshot / copied image this answer is about (kept for Shorter, Deeper…)
+    public var attachment: TeachingBrain.Attachment? = nil
 }
 
 // ─────────────────────────────────────────────
@@ -340,6 +342,52 @@ public class OverlayViewModel: ObservableObject {
         ask(question)
     }
 
+    // MARK: - Screen + clipboard (only on the user's shortcut)
+
+    /// What the other person just asked, or a sensible default
+    private func currentAsk(default fallback: String) -> String {
+        let q = detectLatestQuestion()
+        return q == "What should I say next?" ? fallback : q
+    }
+
+    /// Silent screenshot of the display under the mouse → answer about it
+    public func askAboutScreen() {
+        guard ScreenReader.hasPermission else {
+            statusMessage = "Screen reading needs permission once: Settings › Screen & clipboard › Allow. Do it before the call."
+            if isCollapsed { toggleCollapsed() }
+            return
+        }
+        let question = currentAsk(default: "What's on the screen? Find the issue or explain what matters.")
+        Task {
+            switch await ScreenReader.capture() {
+            case .success(let jpeg):
+                ask(question, refinement: "screen", attachment: .init(data: jpeg, mimeType: "image/jpeg"))
+            case .failure(.noPermission):
+                statusMessage = "Screen reading needs permission: Settings › Screen & clipboard › Allow."
+            case .failure(let e):
+                statusMessage = "Couldn't read the screen (\(e))."
+            }
+        }
+    }
+
+    /// Answer about what the user copied during this session (text or image)
+    public func askAboutClipboard() {
+        guard let copied = ClipboardWatcher.shared.copiedThisSession() else {
+            statusMessage = "Nothing copied yet in this session. Copy the code or text, then press \(keyLabel(.askClipboard).isEmpty ? "the Copied button" : keyLabel(.askClipboard))."
+            if isCollapsed { toggleCollapsed() }
+            return
+        }
+        let asked = currentAsk(default: "")
+        switch copied {
+        case .text(let text):
+            let q = "Copied during the call:\n\"\"\"\n\(text)\n\"\"\"" + (asked.isEmpty ? "" : "\n\nWhat they asked: \(asked)")
+            ask(q, refinement: "clipboard")
+        case .image(let jpeg):
+            ask(asked.isEmpty ? "What does this copied image show? Find the issue or explain what matters." : asked,
+                refinement: "clipboard", attachment: .init(data: jpeg, mimeType: "image/jpeg"))
+        }
+    }
+
     /// Close the current round: the open blocks become history and the next words
     /// from either speaker start fresh blocks.
     private func sealOpenBlocks() {
@@ -370,11 +418,13 @@ public class OverlayViewModel: ObservableObject {
         qaHistory[index].isLoading = true
         qaHistory[index].refinement = refinement
         let question = qaHistory[index].question
+        let attachment = qaHistory[index].attachment
         let context = transcriptContext()
         let id = qaHistory[index].id
         Task {
             teachingBrain.sessionContext = SessionContext.shared.promptBlock
-            let answer = await teachingBrain.getStructuredAnswer(question: question, context: context, refinement: refinement)
+            let answer = await teachingBrain.getStructuredAnswer(question: question, context: context, refinement: refinement,
+                                                                 attachment: attachment)
             if let i = qaHistory.firstIndex(where: { $0.id == id }) {
                 qaHistory[i].answer = answer
                 qaHistory[i].isLoading = false
@@ -401,11 +451,12 @@ public class OverlayViewModel: ObservableObject {
 
     public func regenerate() { refine(selectedEntry?.refinement ?? "standard") }
 
-    func ask(_ question: String) {
+    func ask(_ question: String, refinement: String = "standard", attachment: TeachingBrain.Attachment? = nil) {
         defer { sealOpenBlocks() }
         showSettings = false
         showHistory = false
-        var entry = QAEntry(question: question, sessionTime: formattedDuration, answer: nil, isLoading: true)
+        var entry = QAEntry(question: question, sessionTime: formattedDuration, answer: nil, isLoading: true,
+                            refinement: refinement, attachment: attachment)
         if !isRecording { entry.sessionTime = "--:--" }
         qaHistory.append(entry)
         selectedIndex = qaHistory.count - 1
@@ -415,7 +466,8 @@ public class OverlayViewModel: ObservableObject {
         let id = entry.id
         Task {
             teachingBrain.sessionContext = SessionContext.shared.promptBlock
-            let answer = await teachingBrain.getStructuredAnswer(question: question, context: context)
+            let answer = await teachingBrain.getStructuredAnswer(question: question, context: context,
+                                                                 refinement: refinement, attachment: attachment)
             if let i = qaHistory.firstIndex(where: { $0.id == id }) {
                 qaHistory[i].answer = answer
                 qaHistory[i].isLoading = false
@@ -463,6 +515,7 @@ public class OverlayViewModel: ObservableObject {
         let text = ([a.sayThis] + a.keyPoints + (a.code.isEmpty ? [] : ["", a.code])).joined(separator: "\n")
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+        ClipboardWatcher.shared.markOwnCopy()
     }
 
     // MARK: - Settings
@@ -627,7 +680,10 @@ public class OverlayViewModel: ObservableObject {
         showSessionSetup = true
     }
 
-    public func closeSessionSetup() { showSessionSetup = false }
+    public func closeSessionSetup() {
+        showSessionSetup = false
+        ClipboardWatcher.shared.beginSession()   // only copies from now on can be read
+    }
 
     /// End this call: stop listening, clear answers + transcript, back to the setup
     /// screen for the next session (files stay listed there so they can be reused or cleared).
