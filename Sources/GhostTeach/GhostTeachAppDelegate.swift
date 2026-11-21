@@ -28,6 +28,9 @@ class GhostTeachAppDelegate: NSObject, NSApplicationDelegate {
         // 3. Register global keyboard shortcuts
         setupHotkeys()
 
+        // 4. First launch only: ask for screen reading now, never mid-call
+        ScreenPermission.askOnFirstLaunch()
+
         // Mic is OFF by default on launch. User clicks Mic or presses ⌘⏎ to start.
         print("🎓 Who Knows is running (Mic is OFF by default).")
         print("   Press ⌘\\ to toggle overlay.")
@@ -65,6 +68,8 @@ class GhostTeachAppDelegate: NSObject, NSApplicationDelegate {
             (.toggleOverlay, #selector(toggleOverlay)),
             (.toggleListening, #selector(toggleListening)),
             (.assist, #selector(requestAdvice)),
+            (.readScreen, #selector(readScreenFromMenu)),
+            (.askClipboard, #selector(askClipboardFromMenu)),
             (.muteMe, #selector(toggleMute)),
             (.muteOthers, #selector(toggleOthersMute)),
             (.focusMode, #selector(toggleFocusMode)),
@@ -122,6 +127,9 @@ class GhostTeachAppDelegate: NSObject, NSApplicationDelegate {
         guard let window = event.window ?? NSApp.keyWindow else { return false }
         return window.firstResponder is NSText
     }
+
+    @objc private func readScreenFromMenu() { perform(.readScreen) }
+    @objc private func askClipboardFromMenu() { perform(.askClipboard) }
 
     // ── Global Keyboard Shortcuts ──
     private func setupHotkeys() {

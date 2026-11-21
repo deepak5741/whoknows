@@ -105,3 +105,49 @@ func jpegData(_ image: NSImage) -> Data? {
     guard let out = ctx.makeImage() else { return nil }
     return NSBitmapImageRep(cgImage: out).representation(using: .jpeg, properties: [.compressionFactor: 0.85])
 }
+
+/// The macOS 26 permission behind "Read my screen".
+/// macOS only lists an app under Screen & System Audio Recording after the app has asked once,
+/// so Who Knows asks on its first launch (before any call) and never again on its own.
+@available(macOS 14.2, *)
+enum ScreenPermission {
+    static let settingName = "Screen & System Audio Recording"
+    static let path = "System Settings › Privacy & Security › Screen & System Audio Recording"
+
+    static var granted: Bool { ScreenReader.hasPermission }
+
+    private static let askedKey = "wk.askedScreenPermission"
+    static var askedBefore: Bool { UserDefaults.standard.bool(forKey: askedKey) }
+
+    /// First launch only: shows the macOS prompt, which also adds Who Knows to the list
+    static func askOnFirstLaunch() {
+        // Only the real app (not dev/snapshot runs), and only once
+        guard Bundle.main.bundlePath.hasSuffix(".app"),
+              ProcessInfo.processInfo.environment["WK_SNAPSHOT"] == nil,
+              !granted, !askedBefore else { return }
+        UserDefaults.standard.set(true, forKey: askedKey)
+        ScreenReader.requestPermission()
+    }
+
+    /// Button press: ask (adds the app to the list), then open the exact Settings page
+    static func allow() {
+        UserDefaults.standard.set(true, forKey: askedKey)
+        if !ScreenReader.requestPermission() { openSettings() }
+    }
+
+    static func openSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    /// macOS applies the switch only after the app restarts
+    static func relaunch() {
+        let url = Bundle.main.bundleURL
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/sh")
+        task.arguments = ["-c", "sleep 0.7; open \"\(url.path)\""]
+        try? task.run()
+        NSApp.terminate(nil)
+    }
+}

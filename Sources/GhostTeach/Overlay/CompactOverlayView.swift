@@ -495,10 +495,10 @@ struct QuickActions: View {
         HStack(spacing: 6) {
             action("sparkles", "Assist", help: keys.help("What should I say?", .assist)) { vm.requestWhatShouldISay() }
             dot
-            action("macwindow", "Screen", help: keys.help("Read my screen and answer about it", .readScreen)) { vm.askAboutScreen() }
+            action("macwindow", keys.label(.readScreen).isEmpty ? "Screen" : "Screen \(keys.label(.readScreen))", help: keys.help("Read my screen and answer about it", .readScreen)) { vm.askAboutScreen() }
                 .disabled(busy)
             dot
-            action("doc.on.clipboard", "Copied", help: keys.help("Answer about what I copied this session", .askClipboard)) { vm.askAboutClipboard() }
+            action("doc.on.clipboard", keys.label(.askClipboard).isEmpty ? "Copied" : "Copied \(keys.label(.askClipboard))", help: keys.help("Answer about what I copied this session", .askClipboard)) { vm.askAboutClipboard() }
                 .disabled(busy)
             dot
             action("text.bubble", "Follow-up", help: keys.help("Prep the likely follow-up", .followUp)) { vm.prepFollowUp() }

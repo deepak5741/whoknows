@@ -353,7 +353,7 @@ public class OverlayViewModel: ObservableObject {
     /// Silent screenshot of the display under the mouse → answer about it
     public func askAboutScreen() {
         guard ScreenReader.hasPermission else {
-            statusMessage = "Screen reading needs permission once: Settings › Screen & clipboard › Allow. Do it before the call."
+            statusMessage = "Screen reading is off. Turn on Who Knows in \(ScreenPermission.path), then reopen the app. Do it before the call."
             if isCollapsed { toggleCollapsed() }
             return
         }
@@ -363,7 +363,7 @@ public class OverlayViewModel: ObservableObject {
             case .success(let jpeg):
                 ask(question, refinement: "screen", attachment: .init(data: jpeg, mimeType: "image/jpeg"))
             case .failure(.noPermission):
-                statusMessage = "Screen reading needs permission: Settings › Screen & clipboard › Allow."
+                statusMessage = "Screen reading is off. Turn on Who Knows in \(ScreenPermission.path), then reopen the app."
             case .failure(let e):
                 statusMessage = "Couldn't read the screen (\(e))."
             }

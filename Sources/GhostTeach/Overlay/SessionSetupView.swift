@@ -16,6 +16,7 @@ struct SessionSetupView: View {
     @State private var dropTargeted = false
     @State private var hoverUpload = false
     @FocusState private var notesFocused: Bool
+    @State private var screenAllowed = ScreenPermission.granted
 
     /// Blue → violet, the one accent gradient on this screen
     private var gradient: LinearGradient {
@@ -42,6 +43,7 @@ struct SessionSetupView: View {
                             notesCard
                         }
                         filesRow
+                        callToolsCard
                         if let err = ctx.lastError {
                             Label(err, systemImage: "exclamationmark.triangle.fill")
                                 .font(.system(size: 11.5)).foregroundColor(t.warn)
@@ -54,6 +56,35 @@ struct SessionSetupView: View {
                 }
                 footer
             }
+        }
+    }
+
+    // ── Screen + clipboard shortcuts, and the one-time macOS permission ──
+    private var callToolsCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "macwindow").font(.system(size: 12, weight: .semibold)).foregroundColor(t.accent)
+                Text("During the call").font(.system(size: 12.5, weight: .semibold)).foregroundColor(t.text)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                shortcutLine(.readScreen, "Read my screen: code, diagrams, errors they show you")
+                shortcutLine(.askClipboard, "Answer about text or an image you copy during the call")
+            }
+            ScreenPermissionBox(allowed: $screenAllowed, compact: true)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(t.card))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(t.border, lineWidth: 1))
+    }
+
+    private func shortcutLine(_ action: ShortcutAction, _ text: String) -> some View {
+        HStack(spacing: 8) {
+            Text(keyLabel(action).isEmpty ? "—" : keyLabel(action))
+                .font(.system(size: 11.5, weight: .semibold, design: .monospaced)).foregroundColor(t.text)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(RoundedRectangle(cornerRadius: 5).fill(t.chip))
+            Text(text).font(.system(size: 12)).foregroundColor(t.text2)
         }
     }
 

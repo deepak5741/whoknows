@@ -757,13 +757,20 @@ struct ActionRow: View {
     @ObservedObject private var keys = ShortcutStore.shared
     private let actions: [(String, String, ShortcutAction)] = [
         ("Shorter", "shorter", .shorter), ("Example", "example", .example),
-        ("Go deeper", "deeper", .deeper), ("Show code", "code", .code)
+        ("Go deeper", "deeper", .deeper), ("Show code", "code", .code),
+        ("Read screen", "screen", .readScreen), ("Copied", "clipboard", .askClipboard)
     ]
 
     var body: some View {
         HStack(spacing: 6) {
             ForEach(actions, id: \.1) { label, key, action in
-                Button { vm.refine(key) } label: {
+                Button {
+                    switch key {
+                    case "screen": vm.askAboutScreen()
+                    case "clipboard": vm.askAboutClipboard()
+                    default: vm.refine(key)
+                    }
+                } label: {
                     VStack(spacing: 1) {
                         Text(label).font(.system(size: 12, weight: .medium)).foregroundColor(t.text)
                         if !keys.label(action).isEmpty { KeyHint(text: keys.label(action)) }
@@ -775,8 +782,8 @@ struct ActionRow: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(disabled)
-                .opacity(disabled ? 0.5 : 1)
+                .disabled(disabled && key != "screen" && key != "clipboard")
+                .opacity(disabled && key != "screen" && key != "clipboard" ? 0.5 : 1)
             }
         }
     }
@@ -1003,26 +1010,7 @@ struct SettingsScreen: View {
         card("Screen & clipboard") {
             Text("Read my screen (\(keyLabel(.readScreen).isEmpty ? "no shortcut" : keyLabel(.readScreen))) takes one silent snapshot of the screen under your mouse, leaving out this window, and answers about it: code, diagrams, errors, anything they show you. Answer about what I copied (\(keyLabel(.askClipboard).isEmpty ? "no shortcut" : keyLabel(.askClipboard))) only reads something you copied after the session started.")
                 .font(.system(size: 12)).foregroundColor(t.text2).fixedSize(horizontal: false, vertical: true)
-            row(screenAllowed ? "Screen reading allowed" : "Screen reading needs permission (once)") {
-                if screenAllowed {
-                    Image(systemName: "checkmark.circle.fill").foregroundColor(t.live)
-                } else {
-                    Button("Allow") {
-                        if !ScreenReader.requestPermission() {
-                            // Already asked before: open the right System Settings page
-                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-                                NSWorkspace.shared.open(url)
-                            }
-                        }
-                        screenAllowed = ScreenReader.hasPermission
-                    }
-                    .buttonStyle(SecondaryButtonStyle())
-                }
-            }
-            if !screenAllowed {
-                Text("Grant it before your call. macOS may ask you to reopen Who Knows after allowing.")
-                    .font(.system(size: 11.5)).foregroundColor(t.text3).fixedSize(horizontal: false, vertical: true)
-            }
+            ScreenPermissionBox(allowed: $screenAllowed)
         }
         .onAppear { screenAllowed = ScreenReader.hasPermission }
     }
