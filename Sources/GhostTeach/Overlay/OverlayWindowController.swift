@@ -30,13 +30,21 @@ class OverlayWindowController {
     private let compactDefault = NSSize(width: 580, height: 470)
     private let compactMin = NSSize(width: 440, height: 300)
     private let compactPill = NSSize(width: 580, height: 50)
-    /// Never taller than this, however big the screen or the content
-    private let maxHeight: CGFloat = 760
+    /// ISSUE: the overlay could never be taller than 760 pt, even when stretched.
+    /// CAUSE: a fixed cap added earlier to stop a growing transcript from pushing the
+    ///        window off screen.
+    /// FIX:   the cap is now the screen's height, so the user decides the size by
+    ///        dragging a corner. Content still can't grow the window by itself, because
+    ///        hostingView.sizingOptions = [] (that was the real fix for the old problem).
+    private var maxHeight: CGFloat { screenFrame.height }
 
-    /// Width is always 60% of the screen; height is the layout's normal height
-    /// (or the height the user last resized it to).
+    /// ISSUE: after stretching, the overlay snapped back to 60% of the screen width on the
+    ///        next launch or layout switch, so it felt fixed.
+    /// CAUSE: the width was always recomputed as 60% of the screen; only the height was saved.
+    /// FIX:   the size the user last dragged it to wins. 60% wide is only the first-launch default.
     private var defaultSize: NSSize {
-        let h = savedFrame()?.height ?? (viewModel.isCompactStyle ? compactDefault : fullDefault).height
+        if let saved = savedFrame() { return saved.size }
+        let h = (viewModel.isCompactStyle ? compactDefault : fullDefault).height
         return NSSize(width: (screenFrame.width * 0.6).rounded(), height: h)
     }
     private var minSize: NSSize { viewModel.isCompactStyle ? compactMin : fullMin }
@@ -53,10 +61,10 @@ class OverlayWindowController {
         let sf = screenFrame
         let minS = min ?? minSize
         var f = r
-        f.size.width = Swift.min(Swift.max(f.width, minS.width), sf.width - 20)
-        f.size.height = Swift.min(Swift.max(f.height, minS.height), Swift.min(maxHeight, sf.height - 20))
-        f.origin.x = Swift.min(Swift.max(f.minX, sf.minX + 10), sf.maxX - f.width - 10)
-        f.origin.y = Swift.min(Swift.max(f.minY, sf.minY + 10), sf.maxY - f.height - 10)
+        f.size.width = Swift.min(Swift.max(f.width, minS.width), sf.width)
+        f.size.height = Swift.min(Swift.max(f.height, minS.height), sf.height)
+        f.origin.x = Swift.min(Swift.max(f.minX, sf.minX), sf.maxX - f.width)
+        f.origin.y = Swift.min(Swift.max(f.minY, sf.minY), sf.maxY - f.height)
         return f
     }
 
@@ -72,8 +80,10 @@ class OverlayWindowController {
         let sf = screenFrame
         // Centered near the top of the screen, 60% of its width
         let size = defaultSize
-        let initial = fit(NSRect(x: sf.midX - size.width / 2, y: sf.maxY - size.height - 40,
-                                 width: size.width, height: size.height))
+        // Reopen where and how big the user left it (saved after every resize/move).
+        // First launch only: centered near the top, 60% of the screen wide.
+        let initial = fit(savedFrame() ?? NSRect(x: sf.midX - size.width / 2, y: sf.maxY - size.height - 40,
+                                                 width: size.width, height: size.height))
 
         panel = OverlayPanel(
             contentRect: initial,
@@ -82,7 +92,8 @@ class OverlayWindowController {
             defer: false
         )
         panel.minSize = minSize
-        panel.maxSize = NSSize(width: 4000, height: maxHeight)
+        // No hard maximum: the corner grips (ResizeGrips.swift) clamp to the screen instead
+        panel.maxSize = NSSize(width: 10_000, height: 10_000)
 
         // Excluded from screen sharing / screenshots while Ghost Mode is on
         panel.sharingType = .none

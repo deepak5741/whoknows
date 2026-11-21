@@ -226,6 +226,7 @@ struct GlassAnswerPanel: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(GlassBackground(shape: RoundedRectangle(cornerRadius: 16, style: .continuous),
                                     transparency: vm.transparencyPercent, solid: vm.isFocusMode))
+        .overlay(ResizeCorners())
     }
 
     private var panelHeader: some View {

@@ -136,15 +136,24 @@ enum ScreenPermission {
         register()
     }
 
-    /// On macOS 26, CGRequestScreenCaptureAccess can stay silent after a reset; a ScreenCaptureKit
-    /// request is the other way macOS adds the app to the Screen & System Audio Recording list.
+    /// ISSUE: after Fix permission removed the old record, Who Knows did not come back into
+    ///        the Screen & System Audio Recording list, so it couldn't be switched on.
+    /// CAUSE: on macOS 26, CGRequestScreenCaptureAccess can stay silent after a reset
+    ///        (a known macOS bug reported on Apple's developer forums).
+    /// FIX:   also make a ScreenCaptureKit request, the other way macOS registers the app.
+    ///        Adding the app by hand with "+" remains the sure fallback (shown in the steps).
     static func register() {
         Task { _ = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) }
     }
 
-    /// The switch can show ON while macOS still refuses: the saved grant belongs to an older
-    /// build of the app, and switching it off/on keeps that old record. Removing the record
-    /// (only Who Knows' own Screen Recording entry) and asking again clears it.
+    /// ISSUE: Screen reading said "off" even though Who Knows was switched ON in
+    ///        Privacy & Security › Screen & System Audio Recording (ScreenCaptureKit error -3801).
+    /// CAUSE: macOS saves the app's code signature with the grant. Older builds were ad-hoc
+    ///        signed with a per-build hash, so the saved grant matched an old build only.
+    ///        Switching it off and on keeps that old saved signature.
+    /// FIX:   remove only Who Knows' own ScreenCapture record (tccutil reset), then ask again,
+    ///        so the grant is saved for the current app. Builds now use a fixed identity
+    ///        (see scripts/build-app.sh), so this is needed once, not after every update.
     static func resetAndAllow() {
         let id = Bundle.main.bundleIdentifier ?? "com.deepakrawat.WhoKnows"
         let p = Process()

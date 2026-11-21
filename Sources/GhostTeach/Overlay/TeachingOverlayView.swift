@@ -307,6 +307,7 @@ struct MainPanel: View {
         }
         .background(PanelBackground(transparency: vm.transparencyPercent, solid: vm.isFocusMode, cornerRadius: 16))
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(ResizeCorners())
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(vm.isFocusMode ? t.accent.opacity(0.6) : t.border, lineWidth: 1)
