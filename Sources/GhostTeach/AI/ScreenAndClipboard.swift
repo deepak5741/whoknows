@@ -133,6 +133,13 @@ enum ScreenPermission {
     static func allow() {
         UserDefaults.standard.set(true, forKey: askedKey)
         if !ScreenReader.requestPermission() { openSettings() }
+        register()
+    }
+
+    /// On macOS 26, CGRequestScreenCaptureAccess can stay silent after a reset; a ScreenCaptureKit
+    /// request is the other way macOS adds the app to the Screen & System Audio Recording list.
+    static func register() {
+        Task { _ = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) }
     }
 
     /// The switch can show ON while macOS still refuses: the saved grant belongs to an older
@@ -146,6 +153,7 @@ enum ScreenPermission {
         try? p.run(); p.waitUntilExit()
         UserDefaults.standard.set(true, forKey: askedKey)
         ScreenReader.requestPermission()
+        register()
         openSettings()
     }
 
