@@ -24,13 +24,16 @@ struct ScreenPermissionBox: View {
                     step(1, "Click Allow. macOS shows a prompt or opens Settings.")
                     step(2, "In \(ScreenPermission.path), switch on Who Knows. Not in the list? Click + and pick Who Knows in Applications.")
                     step(3, "Click Reopen. macOS only applies the switch after a restart.")
-                    step(4, "Switch already ON but this still says off? That switch is left over from an older version. Select Who Knows in the list, click − to remove it, then do steps 1–3 again.")
+                    step(4, "Switch already ON but this still says off? Turning it off and on doesn't help. Click Fix permission, switch Who Knows on again (not in the list? click + and pick it from Applications), then click Reopen.")
                 }
                 HStack(spacing: 8) {
                     Button("Allow") { ScreenPermission.allow(); allowed = ScreenPermission.granted }
                         .buttonStyle(SecondaryButtonStyle(height: 28))
                     Button("Open Settings") { ScreenPermission.openSettings() }
                         .buttonStyle(SecondaryButtonStyle(height: 28))
+                    Button("Fix permission") { ScreenPermission.resetAndAllow() }
+                        .buttonStyle(SecondaryButtonStyle(height: 28))
+                        .help("Removes the old Screen Recording entry for Who Knows and asks again")
                     Button("Reopen Who Knows") { ScreenPermission.relaunch() }
                         .buttonStyle(SecondaryButtonStyle(height: 28))
                 }

@@ -135,6 +135,20 @@ enum ScreenPermission {
         if !ScreenReader.requestPermission() { openSettings() }
     }
 
+    /// The switch can show ON while macOS still refuses: the saved grant belongs to an older
+    /// build of the app, and switching it off/on keeps that old record. Removing the record
+    /// (only Who Knows' own Screen Recording entry) and asking again clears it.
+    static func resetAndAllow() {
+        let id = Bundle.main.bundleIdentifier ?? "com.deepakrawat.WhoKnows"
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+        p.arguments = ["reset", "ScreenCapture", id]
+        try? p.run(); p.waitUntilExit()
+        UserDefaults.standard.set(true, forKey: askedKey)
+        ScreenReader.requestPermission()
+        openSettings()
+    }
+
     static func openSettings() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
             NSWorkspace.shared.open(url)
