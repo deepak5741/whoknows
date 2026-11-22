@@ -149,8 +149,51 @@ public class OverlayViewModel: ObservableObject {
         return t.range(of: pattern, options: .regularExpression) != nil
     }
 
+    // ─────────────────────────────────────────────────────────────────────────────
+    // Auto-answer debounce (v2)
+    // ISSUE 1: the first spoken question was answered, but a second one only showed the listening
+    //          wave and never answered.
+    // CAUSE:   autoAnswerFire() skipped the answer when (a) the words matched the last auto-answered
+    //          text within 90 s (asking the same thing again, e.g. while testing), or (b) the previous
+    //          answer was still loading — it returned silently in both cases and nothing retried.
+    // FIX:     remember WHICH utterances were answered (their IDs), not the text, so a new round with
+    //          the same words is answered again while a re-delivered old sentence is not; and when an
+    //          answer is still loading, keep the question pending and retry after it finishes.
+    //
+    // ISSUE 2: the countdown should behave like a JS debounce on the speaker's voice: pause ≈1 s →
+    //          show the timer; start speaking again → timer resets; quiet for the whole delay → answer.
+    // CAUSE:   the timer was only restarted by new transcript text, which arrives late (after
+    //          speech-to-text), so the countdown kept running while the person was talking again.
+    // FIX:     `autoPending` = the open round has an unanswered question. Voice activity (audio level,
+    //          see noteSpeaking) PAUSES the timer the moment they speak (countdown hidden, wave shown);
+    //          when they go quiet (0.8 s after the last loud moment) the FULL delay starts again.
+    //          Transcripts still start/restart it too (for quiet voices the level meter misses).
+    // ─────────────────────────────────────────────────────────────────────────────
+
+    /// The open round contains a question nobody has answered yet
+    private var autoPending = false
+    /// Utterances already sent to the AI by auto-answer (never answer the same sentence twice)
+    private var autoAnsweredIDs: Set<UUID> = []
+
+    /// When each speaker's words last came in from speech-to-text
+    private var lastWordsAt: [String: Date] = [:]
+    /// ISSUE (guard): a noisy room (fan, AC, keyboard) keeps the audio level up, so "speaking" alone could
+    /// pause the countdown forever. Only count it as talking when words were also transcribed recently
+    /// (partials arrive about every 1.2 s while someone really speaks).
+    private func isReallyTalking(_ who: String?) -> Bool {
+        guard let who, autoAnswerHears(who), let t = lastWordsAt[who] else { return false }
+        return Date().timeIntervalSince(t) < 2.5
+    }
+
+    /// Start (or restart) the full countdown. Does nothing while the speaker is still talking.
     private func scheduleAutoAnswer() {
-        autoAnswerTimer?.invalidate()
+        autoAnswerTimer?.invalidate(); autoAnswerTimer = nil
+        guard autoPending else { return }
+        if isReallyTalking(speakingWho) {                       // still talking: wait for the pause
+            autoAnswerDeadline = nil
+            if autoAnswerCountdown != nil { autoAnswerCountdown = nil }
+            return
+        }
         guard autoAnswerDelay > 0 else { autoAnswerFire(); return }
         autoAnswerDeadline = Date().addingTimeInterval(autoAnswerDelay)
         autoAnswerCountdown = Int(autoAnswerDelay.rounded(.up))
@@ -165,27 +208,54 @@ public class OverlayViewModel: ObservableObject {
         autoAnswerTimer = t
     }
 
-    /// Normalised text of the last question answered automatically (to never answer the same words twice)
-    private var lastAutoAnswered: (text: String, at: Date)?
+    /// Speaker started talking again: stop the countdown (keep the question pending)
+    private func pauseAutoAnswer() {
+        guard autoAnswerTimer != nil || autoAnswerCountdown != nil else { return }
+        autoAnswerTimer?.invalidate(); autoAnswerTimer = nil
+        autoAnswerDeadline = nil
+        autoAnswerCountdown = nil
+    }
+
+    /// Open-round sentences from the people auto-answer listens to that weren't answered yet
+    private func unansweredOpenParts() -> [DialogueItem.Part] {
+        dialogueList.filter { $0.isOpen && autoAnswerHears($0.speaker) }
+            .flatMap(\.parts).filter { !$0.text.isEmpty && !autoAnsweredIDs.contains($0.utteranceID) }
+    }
+
+    /// True when the unanswered open words contain a question (any sentence, not only the last one)
+    private func openRoundHasQuestion() -> Bool {
+        let parts = unansweredOpenParts()
+        if parts.contains(where: { Self.looksLikeQuestion($0.text) }) { return true }
+        let joined = parts.map(\.text).joined(separator: " ")
+        return joined.split(whereSeparator: { ".!?".contains($0) }).contains { Self.looksLikeQuestion(String($0)) }
+            || Self.looksLikeQuestion(joined)
+    }
 
     private func autoAnswerFire() {
-        cancelAutoAnswer()
-        // Only answer words from an open round of someone we listen to
-        guard let block = dialogueList.last(where: { $0.isOpen && autoAnswerHears($0.speaker) }) else { return }
-        let key = block.text.lowercased().filter { $0.isLetter || $0.isNumber || $0 == " " }
-        guard !key.isEmpty else { return }
-        if let last = lastAutoAnswered, last.text == key, Date().timeIntervalSince(last.at) < 90 { return }
-        // A previous answer is still being written: don't stack a second one on top of it
-        if qaHistory.last?.isLoading == true { return }
-        lastAutoAnswered = (key, Date())
+        autoAnswerTimer?.invalidate(); autoAnswerTimer = nil
+        autoAnswerDeadline = nil
+        autoAnswerCountdown = nil
+        guard autoAnswer, autoPending else { return }
+        let parts = unansweredOpenParts()
+        guard !parts.isEmpty, openRoundHasQuestion() else { autoPending = false; return }
+        // A previous answer is still being written: keep it pending and try again shortly
+        if qaHistory.last?.isLoading == true {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.autoAnswerFire() }
+            return
+        }
+        autoPending = false
+        autoAnsweredIDs.formUnion(parts.map(\.utteranceID))
+        if Self.logTranscripts { print("🤖 auto-answer: \(parts.map(\.text).joined(separator: " "))") }
         requestWhatShouldISay()
     }
 
     func cancelAutoAnswer() {
+        autoPending = false
         autoAnswerTimer?.invalidate(); autoAnswerTimer = nil
         autoAnswerDeadline = nil
         if autoAnswerCountdown != nil { autoAnswerCountdown = nil }
     }
+
     @Published public var answerLength: String = "Medium" {
         didSet {
             teachingBrain.answerLength = answerLength
@@ -300,8 +370,14 @@ public class OverlayViewModel: ObservableObject {
     func noteSpeaking(_ who: String, level: Float) {
         guard isRecording, level > 0.04 else { return }
         if speakingWho != who { speakingWho = who }
+        if isReallyTalking(who) { pauseAutoAnswer() }          // debounce: talking again → timer resets
+        else if autoPending, autoAnswerTimer == nil { scheduleAutoAnswer() }   // just noise: let the timer run
         speakingClear?.cancel()
-        let w = DispatchWorkItem { [weak self] in self?.speakingWho = nil }
+        let w = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.speakingWho = nil
+            if self.autoPending { self.scheduleAutoAnswer() }   // pause → full countdown starts again
+        }
         speakingClear = w
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: w)
     }
@@ -395,8 +471,9 @@ public class OverlayViewModel: ObservableObject {
         let text = r.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let now = Date()
 
-        // Debounce: the other person is still talking, so restart the wait before auto-answering
-        if autoAnswerDeadline != nil, autoAnswerHears(r.speaker), !text.isEmpty { scheduleAutoAnswer() }
+        if !text.isEmpty { lastWordsAt[r.speaker] = now }
+        // Debounce: a live (partial) transcript means they are still talking → reset the countdown
+        if autoPending, !r.isFinal, autoAnswerHears(r.speaker), !text.isEmpty { pauseAutoAnswer() }
 
         // Echo guard (speaker bleed into the mic)
         if r.speaker == "Me", !text.isEmpty, isEcho(text, at: r.timestamp) {
@@ -458,9 +535,11 @@ public class OverlayViewModel: ObservableObject {
         //        second countdown started and asked the AI again (with no open words, or the same ones).
         // FIX: only start the wait for words that are still in an OPEN round, and at fire time skip it
         //      if there is nothing new to answer (autoAnswerFire checks the open round + last question).
-        if r.isFinal, autoAnswer, autoAnswerHears(r.speaker), Self.looksLikeQuestion(text),
-           dialogueList.last(where: { $0.contains(r.utteranceID) })?.isOpen == true {
-            scheduleAutoAnswer()   // waits autoAnswerDelay seconds of quiet, then answers
+        if r.isFinal, autoAnswer, autoAnswerHears(r.speaker),
+           dialogueList.last(where: { $0.contains(r.utteranceID) })?.isOpen == true,
+           !autoAnsweredIDs.contains(r.utteranceID), openRoundHasQuestion() {
+            autoPending = true
+            scheduleAutoAnswer()   // full delay of quiet, then answers (paused while they talk)
         }
     }
 

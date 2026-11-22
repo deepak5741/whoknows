@@ -266,64 +266,94 @@ extension SelfTest {
         RunLoop.main.run(); exit(0)
     }
 
-    /// WhoKnows --autoanswer-test: the auto-answer wait. A question is heard, the interviewer keeps talking,
-    /// and the answer is written only after the full delay of quiet (restarted by each new word).
+    /// WhoKnows --autoanswer-test: the auto-answer debounce. A question is heard, the countdown runs; talking
+    /// again resets it; the answer is written once after the full quiet delay; a second question is answered too.
     @MainActor static func autoAnswerTest() -> Never {
         let vm = OverlayViewModel()
         vm.autoAnswer = true
-        vm.autoAnswerDelay = 3
+        vm.autoAnswerDelay = 2
+        vm.autoAnswerOnMyVoice = false
         var ok = true
         func check(_ l: String, _ c: Bool) { print((c ? "PASS " : "FAIL ") + l); ok = ok && c }
-        func say(_ text: String, final: Bool, id: UUID) {
-            vm.applyTranscript(.init(speaker: "Others", utteranceID: id, text: text, isFinal: final, timestamp: Date()))
+        func say(_ text: String, who: String = "Others", final: Bool = true, id: UUID = UUID()) {
+            vm.applyTranscript(.init(speaker: who, utteranceID: id, text: text, isFinal: final, timestamp: Date()))
         }
+        func sleep(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000)) }
+        func waitAnswered(_ n: Int) async { for _ in 0..<40 where vm.qaHistory.count < n || vm.qaHistory.last?.isLoading == true { await sleep(0.1) } }
         let before = vm.qaHistory.count
         Task { @MainActor in
+            // 1. Question → countdown → one answer
             let q1 = UUID()
-            say("Tell me about a time you led a team?", final: true, id: q1)
-            check("question heard: countdown starts", vm.autoAnswerCountdown != nil)
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            say("and how did you handle conflict", final: false, id: UUID())   // still talking: restart
-            try? await Task.sleep(nanoseconds: 2_500_000_000)                   // 4.5 s in: the first 3 s have passed
-            check("new words restarted the wait (no answer yet)", vm.qaHistory.count == before)
-            try? await Task.sleep(nanoseconds: 1_500_000_000)                   // 6 s in: 4 s of quiet
-            check("answered once after the quiet delay", vm.qaHistory.count == before + 1)
-            check("countdown cleared", vm.autoAnswerCountdown == nil)
-            // The same final arrives again after the round was answered: must NOT give a second answer
-            say("Tell me about a time you led a team?", final: true, id: q1)
-            check("late re-delivery does not start a countdown", vm.autoAnswerCountdown == nil)
-            try? await Task.sleep(nanoseconds: 3_500_000_000)
-            check("still exactly one answer (no duplicate)", vm.qaHistory.count == before + 1)
-            // The listening wave state
+            say("Tell me about a time you led a team?", id: q1)
+            check("question heard: countdown starts", vm.autoAnswerCountdown == 2)
+            await sleep(1.0)
+            // 2. Debounce on the voice: they talk again → timer resets (hidden), pause → full delay again
             vm.isRecording = true
             vm.noteSpeaking("Others", level: 0.3)
-            check("speaking indicator turns on", vm.speakingWho == "Others")
-            try? await Task.sleep(nanoseconds: 1_100_000_000)
-            check("and turns off after silence", vm.speakingWho == nil)
-            vm.isRecording = false
-            // Question detection without a "?" and the "Me" voice option
+            check("talking again hides/resets the countdown", vm.autoAnswerCountdown == nil && vm.qaHistory.count == before)
+            await sleep(0.5)
+            vm.noteSpeaking("Others", level: 0.3)                 // still talking
+            await sleep(1.0)                                       // 0.8 s after the last loud moment → restarts
+            check("pause restarts the FULL countdown", vm.autoAnswerCountdown == 2)
+            say("and how did you handle conflict", final: false)  // live words while talking → reset
+            check("live words reset it too", vm.autoAnswerCountdown == nil)
+            say("and how did you handle conflict")                // sentence finished → full wait again
+            check("finished sentence starts the wait again", vm.autoAnswerCountdown == 2)
+            await sleep(1.5)
+            check("no answer before the full quiet delay", vm.qaHistory.count == before)
+            await sleep(0.8)
+            await waitAnswered(before + 1)
+            check("answered once after the quiet delay", vm.qaHistory.count == before + 1)
+            check("countdown cleared", vm.autoAnswerCountdown == nil)
+            // Noise guard: sound without any new words for a while must not hold the countdown back
+            vm.autoAnswerDelay = 5
+            vm.isRecording = true
+            say("Can you explain dependency injection")
+            for _ in 0..<8 { vm.noteSpeaking("Others", level: 0.3); await sleep(0.4) }   // constant fan / AC noise, 3.2 s
+            check("background noise does not block the countdown", vm.autoAnswerCountdown != nil)
+            vm.cancelAutoAnswer(); vm.isRecording = false; vm.autoAnswerDelay = 2
+            vm.requestWhatShouldISay()                             // seal that round
+            await waitAnswered(before + 2)
+            // 3. Late re-delivery of the answered sentence: no second answer
+            say("Tell me about a time you led a team?", id: q1)
+            check("late re-delivery does not start a countdown", vm.autoAnswerCountdown == nil)
+            await sleep(2.5)
+            check("still exactly one answer (no duplicate)", vm.qaHistory.count == before + 2)
+            // 4. THE BUG: a second question (even with the same words) must be answered too
+            say("Tell me about a time you led a team?")
+            check("2nd question starts a countdown", vm.autoAnswerCountdown == 2)
+            await sleep(2.5); await waitAnswered(before + 3)
+            check("2nd question answered", vm.qaHistory.count == before + 3)
+            say("What is a closure in JavaScript")
+            await sleep(2.5); await waitAnswered(before + 4)
+            check("3rd question answered", vm.qaHistory.count == before + 4)
+            // 5. Statements never start the timer
+            say("I worked at a bank for two years")
+            check("a statement does not start the timer", vm.autoAnswerCountdown == nil)
+            vm.cancelAutoAnswer()
+            // 6. Question detection, own voice
             check("detects 'tell me about yourself'", OverlayViewModel.looksLikeQuestion("Tell me about yourself"))
             check("detects 'how does a closure work'", OverlayViewModel.looksLikeQuestion("so how does a closure work"))
             check("ignores a plain statement", !OverlayViewModel.looksLikeQuestion("I worked at a bank for two years"))
+            vm.endSession()
+            let base = vm.qaHistory.count
             vm.autoAnswerDelay = 1
-            vm.applyTranscript(.init(speaker: "Me", utteranceID: UUID(), text: "Tell me about yourself", isFinal: true, timestamp: Date()))
+            say("Tell me about yourself", who: "Me")
             check("my own voice ignored by default", vm.autoAnswerCountdown == nil)
             vm.autoAnswerOnMyVoice = true
-            vm.applyTranscript(.init(speaker: "Me", utteranceID: UUID(), text: "Tell me about yourself", isFinal: true, timestamp: Date()))
+            say("Tell me about yourself", who: "Me")
             check("my voice answers when the option is on", vm.autoAnswerCountdown != nil)
-            try? await Task.sleep(nanoseconds: 1_600_000_000)
-            check("and it answered", vm.qaHistory.count == before + 2)
-            vm.autoAnswerOnMyVoice = false
-            vm.autoAnswerDelay = 3
-            // Cancel
-            say("What is a closure?", final: true, id: UUID())
+            await sleep(1.4); await waitAnswered(base + 1)
+            check("and it answered", vm.qaHistory.count == base + 1)
+            // 7. Cancel and no-wait
+            say("What is a promise in JavaScript")
             vm.cancelAutoAnswer()
-            try? await Task.sleep(nanoseconds: 3_500_000_000)
-            check("Cancel stops the answer", vm.qaHistory.count == before + 2)
-            // No wait at all
+            await sleep(1.4)
+            check("Cancel stops the answer", vm.qaHistory.count == base + 1)
             vm.autoAnswerDelay = 0
-            say("What is a promise?", final: true, id: UUID())
-            check("delay 0 answers immediately", vm.qaHistory.count == before + 3)
+            say("What is a promise in JavaScript")
+            check("delay 0 answers immediately", vm.qaHistory.count == base + 2)
+            vm.isRecording = false
             print(ok ? "ALL PASS" : "SOME FAILED"); exit(ok ? 0 : 1)
         }
         RunLoop.main.run(); exit(0)
