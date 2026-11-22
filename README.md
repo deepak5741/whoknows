@@ -324,7 +324,8 @@ You're set. 🎉
 - **Move:** drag the panel's background.
 - **Layouts:** *Compact* (control bar + panel) or *Full* (with question history). Settings → Appearance.
 - **Theme and transparency:** Settings → Appearance.
-- **Hide the transcript:** Settings → Appearance → *Show live transcript* off. It still listens, and ⌘K answers work the same; only the You / Them text is hidden.
+- **Transcript:** hidden by default. It still listens, and ⌘K answers work the same. To see the You / Them text, turn on Settings → Appearance → *Show live transcript*.
+- **Answer automatically:** Settings → Answers → *Answer automatically when asked a question*. When the other person finishes a question (a sentence with a "?"), the app waits, and if they say nothing more it writes the answer for you. Set the wait with the slider (0 to 5 seconds, default 3). New words from them restart the wait. A small "answering in Ns" bar shows the countdown, with **Answer now** and **Cancel**.
 - **Tech words:** Settings → *Your tech terms*. Add names it should always spell right (e.g. `Pinia, Nuxt, Razorpay`).
 
 ---
@@ -522,6 +523,7 @@ Built-in self-tests (they print `PASS` / `FAIL`):
 | `.build/debug/WhoKnows --shortcut-test` | Default shortcuts, conflicts, saving |
 | `.build/debug/WhoKnows --clipboard-test` | Only copies made during the session are read |
 | `.build/debug/WhoKnows --debounce-test` | Screenshots within 5 s are sent together, then cleared |
+| `.build/debug/WhoKnows --autoanswer-test` | Auto-answer waits for quiet, restarts on new words, can be cancelled (about 10 s) |
 | `.build/debug/WhoKnows --screen-test out.jpg` | Takes one screenshot |
 | `.build/debug/WhoKnows --image-ask screen-bug "" a.png b.png` | Sends images to the AI as Find bug (also `screen-review`, `screen-optimize`, `screen-explain`, `screen`) |
 | `.build/debug/WhoKnows --ask "question"` | One answer from the selected AI |

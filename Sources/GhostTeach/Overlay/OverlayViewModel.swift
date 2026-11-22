@@ -101,13 +101,62 @@ public class OverlayViewModel: ObservableObject {
     /// HOW:  only the transcript VIEWS are hidden (LiveRoundView in both layouts).
     ///       Listening, transcription, ⌘K answers and auto-answer keep working, because
     ///       they read vm.liveRound / dialogueList, which are still filled.
-    ///       Saved in UserDefaults "wk.showTranscript"; default ON (same as before).
-    @Published public var showLiveTranscript: Bool = true {
+    ///       Saved in UserDefaults "wk.showTranscript"; default OFF — the transcript stays hidden
+    ///       until the user turns it on in Settings (they asked for it to be hidden by default).
+    @Published public var showLiveTranscript: Bool = false {
         didSet { UserDefaults.standard.set(showLiveTranscript, forKey: "wk.showTranscript") }
     }
 
     @Published public var autoAnswer: Bool = false {
-        didSet { UserDefaults.standard.set(autoAnswer, forKey: "wk.autoAnswer") }
+        didSet {
+            UserDefaults.standard.set(autoAnswer, forKey: "wk.autoAnswer")
+            if !autoAnswer { cancelAutoAnswer() }
+        }
+    }
+
+    /// FEATURE: wait before auto-answering (a debounce, like the 5 s screenshot batch).
+    /// ISSUE: auto-answer fired as soon as a sentence with "?" ended (about 0.5 s of silence), so a
+    ///        question the interviewer was still finishing ("...when you? And also...") was answered
+    ///        too early, or answered twice.
+    /// CAUSE: there was no wait between "question heard" and "ask the AI".
+    /// FIX/APPROACH: when a final sentence from "Others" contains "?", start a timer of
+    ///        `autoAnswerDelay` seconds (user chooses 0–5, default 3). Any new words from "Others"
+    ///        restart the timer, so the answer is generated only after they have been quiet for the
+    ///        full delay. Asking by hand, ending the session or turning the toggle off cancels it.
+    ///        0 = answer immediately (the old behaviour).
+    @Published public var autoAnswerDelay: Double = 3 {
+        didSet { UserDefaults.standard.set(autoAnswerDelay, forKey: "wk.autoAnswerDelay") }
+    }
+    /// Seconds left before the automatic answer (nil when nothing is pending), shown in the UI
+    @Published public var autoAnswerCountdown: Int? = nil
+    private var autoAnswerTimer: Timer?
+    private var autoAnswerDeadline: Date?
+
+    private func scheduleAutoAnswer() {
+        autoAnswerTimer?.invalidate()
+        guard autoAnswerDelay > 0 else { autoAnswerFire(); return }
+        autoAnswerDeadline = Date().addingTimeInterval(autoAnswerDelay)
+        autoAnswerCountdown = Int(autoAnswerDelay.rounded(.up))
+        let t = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self, let end = self.autoAnswerDeadline else { return }
+                let left = end.timeIntervalSinceNow
+                if left <= 0 { self.autoAnswerFire() } else { self.autoAnswerCountdown = Int(left.rounded(.up)) }
+            }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        autoAnswerTimer = t
+    }
+
+    private func autoAnswerFire() {
+        cancelAutoAnswer()
+        requestWhatShouldISay()
+    }
+
+    func cancelAutoAnswer() {
+        autoAnswerTimer?.invalidate(); autoAnswerTimer = nil
+        autoAnswerDeadline = nil
+        if autoAnswerCountdown != nil { autoAnswerCountdown = nil }
     }
     @Published public var answerLength: String = "Medium" {
         didSet {
@@ -155,6 +204,7 @@ public class OverlayViewModel: ObservableObject {
         if d.object(forKey: "wk.darkTheme") != nil { isDarkTheme = d.bool(forKey: "wk.darkTheme") }
         if d.object(forKey: "wk.transparency") != nil { transparencyPercent = d.double(forKey: "wk.transparency") }
         autoAnswer = d.bool(forKey: "wk.autoAnswer")
+        if d.object(forKey: "wk.autoAnswerDelay") != nil { autoAnswerDelay = min(5, max(0, d.double(forKey: "wk.autoAnswerDelay"))) }
         if d.object(forKey: "wk.showTranscript") != nil { showLiveTranscript = d.bool(forKey: "wk.showTranscript") }
         if let len = d.string(forKey: "wk.answerLength") { answerLength = len }
         if let sub = d.string(forKey: "wk.subject") { subject = sub }
@@ -297,6 +347,9 @@ public class OverlayViewModel: ObservableObject {
         let text = r.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let now = Date()
 
+        // Debounce: the other person is still talking, so restart the wait before auto-answering
+        if autoAnswerDeadline != nil, r.speaker == "Others", !text.isEmpty { scheduleAutoAnswer() }
+
         // Echo guard (speaker bleed into the mic)
         if r.speaker == "Me", !text.isEmpty, isEcho(text, at: r.timestamp) {
             if let i = dialogueList.lastIndex(where: { $0.contains(r.utteranceID) }) { removePart(r.utteranceID, from: i) }
@@ -346,7 +399,7 @@ public class OverlayViewModel: ObservableObject {
         }
 
         if r.isFinal, autoAnswer, r.speaker == "Others", text.contains("?") {
-            requestWhatShouldISay()
+            scheduleAutoAnswer()   // waits autoAnswerDelay seconds of quiet, then answers
         }
     }
 
@@ -559,6 +612,7 @@ public class OverlayViewModel: ObservableObject {
 
     func ask(_ question: String, refinement: String = "standard", attachment: TeachingBrain.Attachment? = nil) {
         defer { sealOpenBlocks() }
+        cancelAutoAnswer()   // asked by hand (or by the timer itself): nothing left to wait for
         showSettings = false
         showHistory = false
         var entry = QAEntry(question: question, sessionTime: formattedDuration, answer: nil, isLoading: true,
@@ -819,6 +873,7 @@ public class OverlayViewModel: ObservableObject {
     /// End this call: stop listening, clear answers + transcript, back to the setup
     /// screen for the next session (files stay listed there so they can be reused or cleared).
     public func endSession() {
+        cancelAutoAnswer()
         stopSession()
         qaHistory.removeAll()
         selectedIndex = 0

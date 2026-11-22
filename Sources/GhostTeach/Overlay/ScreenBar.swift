@@ -62,3 +62,25 @@ struct ScreenBar: View {
                         : mode == .optimize ? "Screenshot and optimize the code" : "Screenshot and explain the code", mode.shortcut))
     }
 }
+
+/// FEATURE: shown while auto-answer is waiting ("Answering in 3s"), with Answer now / Cancel.
+/// WHY: with the transcript hidden by default, the user needs to see that a question was heard
+///      and that an answer is on its way (and be able to skip the wait or stop it).
+@available(macOS 14.2, *)
+struct AutoAnswerNote: View {
+    @ObservedObject var vm: OverlayViewModel
+    @Environment(\.wk) private var t
+
+    var body: some View {
+        if let s = vm.autoAnswerCountdown {
+            HStack(spacing: 8) {
+                Image(systemName: "questionmark.bubble").font(.system(size: 12, weight: .semibold)).foregroundColor(t.accent)
+                Text("Heard a question · answering in \(s)s").font(.system(size: 12, weight: .medium))
+                    .foregroundColor(t.text).monospacedDigit()
+                Spacer(minLength: 4)
+                Button("Answer now") { vm.requestWhatShouldISay() }.buttonStyle(SecondaryButtonStyle(height: 24))
+                Button("Cancel") { vm.cancelAutoAnswer() }.buttonStyle(SecondaryButtonStyle(height: 24))
+            }
+        }
+    }
+}

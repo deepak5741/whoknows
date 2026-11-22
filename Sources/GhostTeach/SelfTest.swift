@@ -266,6 +266,42 @@ extension SelfTest {
         RunLoop.main.run(); exit(0)
     }
 
+    /// WhoKnows --autoanswer-test: the auto-answer wait. A question is heard, the interviewer keeps talking,
+    /// and the answer is written only after the full delay of quiet (restarted by each new word).
+    @MainActor static func autoAnswerTest() -> Never {
+        let vm = OverlayViewModel()
+        vm.autoAnswer = true
+        vm.autoAnswerDelay = 3
+        var ok = true
+        func check(_ l: String, _ c: Bool) { print((c ? "PASS " : "FAIL ") + l); ok = ok && c }
+        func say(_ text: String, final: Bool, id: UUID) {
+            vm.applyTranscript(.init(speaker: "Others", utteranceID: id, text: text, isFinal: final, timestamp: Date()))
+        }
+        let before = vm.qaHistory.count
+        Task { @MainActor in
+            say("Tell me about a time you led a team?", final: true, id: UUID())
+            check("question heard: countdown starts", vm.autoAnswerCountdown != nil)
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            say("and how did you handle conflict", final: false, id: UUID())   // still talking: restart
+            try? await Task.sleep(nanoseconds: 2_500_000_000)                   // 4.5 s in: the first 3 s have passed
+            check("new words restarted the wait (no answer yet)", vm.qaHistory.count == before)
+            try? await Task.sleep(nanoseconds: 1_500_000_000)                   // 6 s in: 4 s of quiet
+            check("answered once after the quiet delay", vm.qaHistory.count == before + 1)
+            check("countdown cleared", vm.autoAnswerCountdown == nil)
+            // Cancel
+            say("What is a closure?", final: true, id: UUID())
+            vm.cancelAutoAnswer()
+            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            check("Cancel stops the answer", vm.qaHistory.count == before + 1)
+            // No wait at all
+            vm.autoAnswerDelay = 0
+            say("What is a promise?", final: true, id: UUID())
+            check("delay 0 answers immediately", vm.qaHistory.count == before + 2)
+            print(ok ? "ALL PASS" : "SOME FAILED"); exit(ok ? 0 : 1)
+        }
+        RunLoop.main.run(); exit(0)
+    }
+
     /// WhoKnows --clipboard-test: only copies made after the session start are read
     @MainActor static func clipboardTest() -> Never {
         let pb = NSPasteboard.general

@@ -34,6 +34,9 @@ struct WhoKnowsApp {
         if args.contains("--debounce-test") {
             MainActor.assumeIsolated { SelfTest.debounceTest() }
         }
+        if args.contains("--autoanswer-test") {
+            MainActor.assumeIsolated { SelfTest.autoAnswerTest() }
+        }
         if args.contains("--clipboard-test") {
             MainActor.assumeIsolated { SelfTest.clipboardTest() }
         }

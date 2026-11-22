@@ -280,6 +280,7 @@ struct GlassAnswerPanel: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: .infinity)
+                AutoAnswerNote(vm: vm).padding(.horizontal, 12)
                 // With code on screen, the transcript box only appears once someone speaks
                 let hasCode = e.answer?.code.isEmpty == false
                 // Hidden entirely when Settings › Appearance › Show live transcript is off
@@ -298,6 +299,7 @@ struct GlassAnswerPanel: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.top, 6)
+                AutoAnswerNote(vm: vm).padding(.horizontal, 12)
                 if vm.showLiveTranscript, vm.isRecording || !vm.liveRound.isEmpty {
                     LiveRoundView(vm: vm, maxHeight: .infinity)
                         .padding(.horizontal, 10)

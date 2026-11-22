@@ -445,6 +445,7 @@ struct ContentColumn: View {
             if ScreenBar.isVisible(vm) {
                 ScreenBar(vm: vm).padding(.horizontal, 16).padding(.bottom, 10)
             }
+            AutoAnswerNote(vm: vm).padding(.horizontal, 16).padding(.bottom, 6)
             // Hidden when Settings › Appearance › Show live transcript is off
             if vm.showLiveTranscript, vm.isRecording || !vm.liveRound.isEmpty {
                 LiveRoundView(vm: vm, maxHeight: vm.selectedEntry == nil ? 220 : 110)
@@ -1079,6 +1080,19 @@ struct SettingsScreen: View {
             }
             row("Answer automatically when asked a question") {
                 Toggle("", isOn: $vm.autoAnswer).toggleStyle(.switch).labelsHidden().tint(t.accent)
+            }
+            if vm.autoAnswer {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Wait after the question").font(.system(size: 12.5)).foregroundColor(t.text2)
+                        Spacer()
+                        Text(vm.autoAnswerDelay == 0 ? "No wait" : String(format: "%.1f s", vm.autoAnswerDelay))
+                            .font(.system(size: 12, design: .monospaced)).foregroundColor(t.text2)
+                    }
+                    Slider(value: $vm.autoAnswerDelay, in: 0...5, step: 0.5).tint(t.accent)
+                    Text("After the question is transcribed, it waits this long. If they keep talking, the wait starts again. Then the answer is written. Up to 5 s.")
+                        .font(.system(size: 11)).foregroundColor(t.text3).fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }
