@@ -38,10 +38,31 @@ extension Color {
 }
 
 private struct WKThemeKey: EnvironmentKey { static let defaultValue = WKTheme.dark }
+/// How opaque inner surfaces (code blocks, inputs) should be, 0…1, following the transparency slider
+private struct WKSurfaceKey: EnvironmentKey { static let defaultValue: Double = 1 }
 extension EnvironmentValues {
     var wk: WKTheme {
         get { self[WKThemeKey.self] }
         set { self[WKThemeKey.self] = newValue }
+    }
+    var wkSurface: Double {
+        get { self[WKSurfaceKey.self] }
+        set { self[WKSurfaceKey.self] = newValue }
+    }
+}
+
+/// ISSUE: even at the highest transparency the window background stayed mostly solid, so the screen
+///        behind (e.g. your code) could not be read through it.
+/// CAUSE: the frosted blur was always on (a blur hides what's behind no matter how clear the tint is),
+///        the tint never went below 35% (compact) / was mixed with a 62% base, and the slider stopped at 95.
+/// FIX:   one mapping for every panel. 0% = solid; the blur fades out by 60%; the tint goes down to 8%
+///        at 100%, so at the top of the slider you can clearly see and read the screen behind.
+///        Inner surfaces (code block, input) fade with it via the wkSurface environment value.
+enum Glass {
+    static func levels(_ transparency: Double, solid: Bool) -> (blur: Double, tint: Double, surface: Double) {
+        if solid { return (1, 1, 1) }
+        let t = min(1, max(0, transparency / 100))
+        return (blur: max(0, 1 - t / 0.6), tint: 1 - 0.92 * t, surface: max(0.12, 1 - 0.88 * t))
     }
 }
 
@@ -68,12 +89,12 @@ struct PanelBackground: View {
     var cornerRadius: CGFloat
 
     var body: some View {
-        let opacity = solid ? 1.0 : max(0.05, 1.0 - transparency / 100.0)
+        let g = Glass.levels(transparency, solid: solid)
         ZStack {
-            if !solid {
-                VisualEffectBlur(material: t.isDark ? .hudWindow : .popover)
+            if g.blur > 0, !solid {
+                VisualEffectBlur(material: t.isDark ? .hudWindow : .popover).opacity(g.blur)
             }
-            t.panel.opacity(opacity)
+            t.panel.opacity(g.tint)
         }
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
@@ -264,6 +285,7 @@ public struct TeachingOverlayView: View {
             }
         }
         .environment(\.wk, theme)
+        .environment(\.wkSurface, Glass.levels(viewModel.transparencyPercent, solid: viewModel.isFocusMode).surface)
         .preferredColorScheme(viewModel.isDarkTheme ? .dark : .light)
     }
 }
@@ -876,8 +898,55 @@ struct HistoryRows: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .id(item.id)
             }
         }
+    }
+}
+
+/// Scrollable history with a visible scroll bar that keeps the selected question in view
+@available(macOS 14.2, *)
+struct HistoryList: View {
+    @ObservedObject var vm: OverlayViewModel
+    var showPreview: Bool
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(spacing: 2) { HistoryRows(vm: vm, showPreview: showPreview) }
+            }
+            .onChange(of: vm.selectedIndex) { _, i in
+                guard vm.qaHistory.indices.contains(i) else { return }
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(vm.qaHistory[i].id, anchor: .center) }
+            }
+        }
+    }
+}
+
+/// ▲ ▼ (previous / next answer) and jumps to the newest / oldest question
+@available(macOS 14.2, *)
+struct HistoryNavButtons: View {
+    @ObservedObject var vm: OverlayViewModel
+    @ObservedObject private var keys = ShortcutStore.shared
+    @Environment(\.wk) private var t
+
+    var body: some View {
+        HStack(spacing: 2) {
+            button("arrow.up.to.line", "Newest question", enabled: !vm.isOnLatest) { vm.selectLatest() }
+            button("chevron.up", keys.help("Newer answer", .nextAnswer), enabled: !vm.isOnLatest) { vm.selectNext() }
+            button("chevron.down", keys.help("Older answer", .previousAnswer), enabled: vm.selectedIndex > 0) { vm.selectPrevious() }
+            button("arrow.down.to.line", "Oldest question", enabled: vm.selectedIndex > 0) { vm.selectOldest() }
+        }
+    }
+
+    private func button(_ icon: String, _ help: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 10.5, weight: .semibold))
+                .foregroundColor(enabled ? t.text2 : t.text3.opacity(0.4))
+                .frame(width: 22, height: 22)
+                .background(RoundedRectangle(cornerRadius: 6).fill(t.chip.opacity(enabled ? 1 : 0.4)))
+        }
+        .buttonStyle(.plain).disabled(!enabled).help(help)
     }
 }
 
@@ -888,12 +957,18 @@ struct HistorySidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionLabel(text: "This session · \(vm.qaHistory.count) questions")
-                .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 6)
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 2) { HistoryRows(vm: vm, showPreview: false) }
-                    .padding(.horizontal, 8)
+            // ISSUE: the list of earlier questions could not be scrolled in any visible way and had no
+            //        buttons/shortcuts, so older questions were hard to reach.
+            // CAUSE: the ScrollView hid its scroll bar, and nothing kept the selected question in view.
+            // FIX:   visible scroll bar, ▲/▼ buttons (previous/next answer, same shortcuts ⌘[ / ⌘]),
+            //        Newest/Oldest jumps, and the list scrolls itself to the selected question.
+            HStack(spacing: 4) {
+                SectionLabel(text: "\(vm.qaHistory.count) questions")
+                Spacer(minLength: 4)
+                HistoryNavButtons(vm: vm)
             }
+            .padding(.leading, 16).padding(.trailing, 8).padding(.top, 10).padding(.bottom, 6)
+            HistoryList(vm: vm, showPreview: false).padding(.horizontal, 8)
             Spacer(minLength: 0)
             Button { vm.exportTranscript() } label: {
                 Label("Export notes", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
@@ -916,14 +991,12 @@ struct HistoryScreen: View {
                 Text("This session").font(.system(size: 14, weight: .semibold)).foregroundColor(t.text)
                 Text("· \(vm.qaHistory.count) questions").font(.system(size: 12)).foregroundColor(t.text3)
                 Spacer()
+                HistoryNavButtons(vm: vm)
                 Button("Export notes") { vm.exportTranscript() }.buttonStyle(SecondaryButtonStyle())
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 2) { HistoryRows(vm: vm, showPreview: true) }
-                    .padding(8)
-            }
+            HistoryList(vm: vm, showPreview: true).padding(8)
             Rectangle().fill(t.divider).frame(height: 1)
             HStack(spacing: 14) {
                 KeyHint(text: "\(keyLabel(.previousAnswer)) previous")
@@ -1051,7 +1124,7 @@ struct SettingsScreen: View {
                     Text("\(Int(vm.transparencyPercent))%")
                         .font(.system(size: 12, weight: .medium, design: .monospaced)).foregroundColor(t.text)
                 }
-                Slider(value: $vm.transparencyPercent, in: 0...95, step: 1).tint(t.accent)
+                Slider(value: $vm.transparencyPercent, in: 0...100, step: 1).tint(t.accent)
             }
             row(keyHelp("Focus mode (solid)", .focusMode)) {
                 Toggle("", isOn: Binding(get: { vm.isFocusMode }, set: { _ in vm.toggleFocusMode() }))
@@ -1123,7 +1196,17 @@ struct SettingsScreen: View {
             keyCard(title: "Gemini API key", connected: !vm.apiKeyDraft.isEmpty && vm.teachingBrain.hasGeminiKey,
                     draft: $vm.apiKeyDraft, status: vm.apiKeyStatus, checking: vm.apiKeyChecking,
                     paste: vm.pasteAPIKey, save: vm.saveAPIKey,
-                    hint: "Get a free key at aistudio.google.com/apikey")
+                    hint: "Get a free key at aistudio.google.com/apikey. The free tier is sometimes overloaded, which makes answers slow.") {
+                HStack {
+                    Text("Gemini model").font(.system(size: 12)).foregroundColor(t.text2)
+                    Spacer()
+                    Picker("", selection: $vm.geminiModelChoice) {
+                        Text("Automatic (fastest)").tag("auto")
+                        ForEach(TeachingBrain.modelCandidates, id: \.self) { Text($0.replacingOccurrences(of: "gemini-", with: "")).tag($0) }
+                    }
+                    .labelsHidden().frame(width: 170)
+                }
+            }
             keyCard(title: "Claude API key", connected: vm.teachingBrain.hasClaudeKey,
                     draft: $vm.claudeKeyDraft, status: vm.claudeKeyStatus, checking: vm.claudeKeyChecking,
                     paste: vm.pasteClaudeKey, save: vm.saveClaudeKey,

@@ -169,13 +169,21 @@ public class TeachingBrain {
     // Google retires model names often (gemini-2.0-flash now 404s) and the free tier
     // is frequently overloaded (503). Try a list, remember what worked, skip retired
     // models, and hedge: if the first model is slow, race the next one.
-    private static let modelCandidates = [
-        "gemini-3-flash-preview", "gemini-3.1-flash-lite", "gemini-flash-latest",
-        "gemini-3.8-flash", "gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-2.5-flash"
+    // Fast "lite" models first: in timing tests they answered in 1-5 s, the bigger/preview ones often hung.
+    public static let modelCandidates = [
+        "gemini-3.1-flash-lite", "gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3-flash-preview",
+        "gemini-flash-latest", "gemini-3.8-flash", "gemini-2.5-flash"
     ]
+    /// FEATURE: Gemini model picker (like Claude's). "auto" = try the list and use whichever works fastest;
+    /// a model name = always that model (others only if it fails or is retired).
+    public var geminiModelChoice: String = UserDefaults.standard.string(forKey: "wk.geminiModelChoice") ?? "auto" {
+        didSet { UserDefaults.standard.set(geminiModelChoice, forKey: "wk.geminiModelChoice") }
+    }
     private let lock = NSLock()
     private var stickyModel: String? = UserDefaults.standard.string(forKey: "wk.geminiModel")
     private var deadModels: Set<String> = []
+    /// Models that timed out this session: tried last
+    private var slowModels: Set<String> = []
     private var noThinkingConfig: Set<String> = []
     private var _lastError: String?
     private var _activeModel: String?
@@ -188,7 +196,11 @@ public class TeachingBrain {
     private func orderedModels() -> [String] {
         lock.withLock {
             var list = Self.modelCandidates.filter { !deadModels.contains($0) }
-            if let s = stickyModel, let i = list.firstIndex(of: s) { list.remove(at: i); list.insert(s, at: 0) }
+            // Slow (timed-out) models go to the back, the last fast winner to the front
+            list = list.filter { !slowModels.contains($0) } + list.filter { slowModels.contains($0) }
+            if let s = stickyModel, !slowModels.contains(s), let i = list.firstIndex(of: s) { list.remove(at: i); list.insert(s, at: 0) }
+            // A model the user picked always goes first
+            if geminiModelChoice != "auto", let i = list.firstIndex(of: geminiModelChoice) { list.remove(at: i); list.insert(geminiModelChoice, at: 0) }
             return list
         }
     }
@@ -271,6 +283,15 @@ public class TeachingBrain {
         let models = orderedModels()
         guard !models.isEmpty else { lock.withLock { _lastError = "No Gemini model available for this key" }; return nil }
 
+        // ISSUE: answers often took very long (one test took 52 s).
+        // CAUSE: on the free tier some Gemini models hang. The app started ONE backup model after 3.5 s
+        //        and otherwise waited for each request's 20 s timeout before trying the next model;
+        //        the model that hung stayed "sticky" and was tried first again next time.
+        // FIX:   keep hedging — every few seconds start the next model (up to 3 at once) until one
+        //        answers; a model that times out is moved to the back for this session; request
+        //        timeouts are shorter (12 s / 40 s for long code answers). When the user picked a
+        //        specific model it is used alone, and others are tried only if it fails.
+        let picked = geminiModelChoice != "auto"
         return await withTaskGroup(of: Outcome.self) { group -> (AnswerModel, String)? in
             var next = 0
             var inFlight = 0
@@ -282,14 +303,17 @@ public class TeachingBrain {
                         let a = try await self.callGeminiStructured(model: model, question: question, context: context,
                                                                     refinement: refinement, attachment: attachment)
                         return .answer(a, model)
-                    } catch { return .failed }
+                    } catch {
+                        if (error as? URLError)?.code == .timedOut { self.lock.withLock { _ = self.slowModels.insert(model) } }
+                        return .failed
+                    }
                 }
                 return true
             }
             _ = launch()
-            // Code answers are long, so give the first model more time before racing another
-            let hedgeAfter: UInt64 = Self.isLong(refinement) ? 9_000_000_000 : 3_500_000_000
-            group.addTask { try? await Task.sleep(nanoseconds: hedgeAfter); return .hedge }
+            let hedgeAfter: UInt64 = Self.isLong(refinement) ? 8_000_000_000 : 2_500_000_000
+            func scheduleHedge() { group.addTask { try? await Task.sleep(nanoseconds: hedgeAfter); return .hedge } }
+            if !picked { scheduleHedge() }
 
             for await outcome in group {
                 switch outcome {
@@ -297,14 +321,16 @@ public class TeachingBrain {
                     group.cancelAll()
                     // _activeModel is set by the caller for the winning provider (a slower racing
                     // provider must not overwrite it).
-                    lock.withLock { stickyModel = model }
+                    lock.withLock { stickyModel = model; slowModels.remove(model) }
                     UserDefaults.standard.set(model, forKey: "wk.geminiModel")
                     return (a, model)
                 case .failed:
                     inFlight -= 1
                     if !launch() && inFlight == 0 { group.cancelAll(); return nil }
                 case .hedge:
-                    _ = launch()   // first model is slow — race the next one
+                    // Still waiting: race the next model too (max 3 at once), and keep hedging
+                    if inFlight < 3 { _ = launch() }
+                    if next < models.count { scheduleHedge() }
                 }
             }
             return nil
@@ -409,7 +435,7 @@ public class TeachingBrain {
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = Self.isLong(refinement) ? 40 : 20
+        request.timeoutInterval = Self.isLong(refinement) ? 40 : 12
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(geminiAPIKey, forHTTPHeaderField: "x-goog-api-key")
 
@@ -545,7 +571,9 @@ public class TeachingBrain {
             "model": claudeModel,
             // max_tokens also covers the (short) thinking, so leave headroom
             "max_tokens": Self.isLong(refinement) ? 16000 : 6000,
-            "system": systemInstruction(),
+            // Prompt caching: the system prompt (instructions + resume/notes) is the same for every
+            // question in a session, so caching it makes later answers start faster and cost less.
+            "system": [["type": "text", "text": systemInstruction(), "cache_control": ["type": "ephemeral"]]],
             "output_config": ["effort": "low"],
             "messages": [["role": "user", "content": content]]
         ]

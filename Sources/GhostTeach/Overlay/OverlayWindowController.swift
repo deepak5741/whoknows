@@ -228,6 +228,18 @@ class OverlayWindowController {
             ("compact", { vm.showSessionSetup = false; self.viewModel.isDarkTheme = true }),
             ("compact-screen-batch", { vm.previewScreenBatch(2, .bug, countdown: 3) }),
             ("full-screen-batch", { vm.isCompactStyle = false }),
+            ("full-history-many", {
+                vm.previewScreenBatch(0, .general, countdown: 0)
+                let qs = ["Tell me about yourself", "Why this company?", "Explain closures", "What is a promise?",
+                          "Design a URL shortener", "How does React render?", "SQL vs NoSQL?", "What is Docker?",
+                          "Explain CI/CD", "Biggest weakness?", "A time you failed", "How do you test code?",
+                          "What is REST?", "Explain event loop", "Questions for us?"]
+                vm.qaHistory = qs.enumerated().map { i, q in
+                    QAEntry(question: q, sessionTime: String(format: "%02d:%02d", i, i * 3 % 60),
+                            answer: AnswerModel(sayThis: "Sample answer \(i + 1): \(q)", keyPoints: [], likelyFollowUp: ""), isLoading: false)
+                }
+                vm.selectedIndex = 2
+            }),
             ("compact-light", { vm.isCompactStyle = true; vm.previewScreenBatch(0, .general, countdown: 0); self.viewModel.isDarkTheme = false }),
             ("compact-hidden", { self.viewModel.isDarkTheme = true; self.viewModel.toggleCollapsed() }),
             ("shortcuts", {

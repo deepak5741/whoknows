@@ -235,6 +235,8 @@ To only build it without installing (output: `.build/app/Who Knows.app`):
 |---|---|
 | **Gemini** | Every answer comes from Gemini. |
 | **Claude** | Every answer comes from Claude. Choose the model: Sonnet 5.5 (default), Opus 5.5 or Haiku 5.5. |
+
+Gemini also has a model picker: **Automatic (fastest)** races the models and keeps whichever answers first (models that hang are moved to the back), or pick one model yourself. The free Gemini tier is sometimes overloaded, so answers can be slow at busy times; a Claude key with credits in **Auto** mode avoids that.
 | **Auto** | Each question goes to **both** at once. The first good answer is used. With only one key it uses that one. |
 
 If the chosen AI has no key but the other one does, the app uses the other one.
@@ -324,6 +326,8 @@ You're set. 🎉
 - **Move:** drag the panel's background.
 - **Layouts:** *Compact* (control bar + panel) or *Full* (with question history). Settings → Appearance.
 - **Theme and transparency:** Settings → Appearance.
+- **Earlier questions:** the left list (full layout) scrolls and follows the selected answer. Use ▲ ▼ next to the count, or ⌘[ / ⌘], and the ⤒ ⤓ buttons jump to the newest / oldest question.
+- **Transparency:** Settings → Appearance → *Background transparency* goes up to 100%. Above about 60% the blur is off, so the screen behind (for example your code) can be read through the window.
 - **Transcript:** hidden by default. It still listens, and ⌘K answers work the same. To see the You / Them text, turn on Settings → Appearance → *Show live transcript*.
 - **Answer automatically:** Settings → Answers → *Answer automatically when asked a question*. When the other person finishes a question (a "?" or a question/request like "tell me about…", "how does…"), the app waits, and if they say nothing more it writes the answer for you. Set the wait with the slider (0 to 5 seconds, default 3). It works like a debounce: when they pause (about 1 s) the countdown appears; if they start talking again it resets and starts over once they stop. Every new question is answered, even if it repeats an earlier one. A small "answering in Ns" bar shows the countdown, with **Answer now** and **Cancel**. While anyone is speaking, a moving wave and "Hearing them… / Hearing you…" show on screen, even with the transcript hidden. Each question is answered once. Your own voice is ignored unless you turn on *Also answer when I ask*, which lets you test by speaking into your mic.
 - **Tech words:** Settings → *Your tech terms*. Add names it should always spell right (e.g. `Pinia, Nuxt, Razorpay`).

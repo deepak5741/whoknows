@@ -327,6 +327,13 @@ extension SelfTest {
             say("What is a closure in JavaScript")
             await sleep(2.5); await waitAnswered(before + 4)
             check("3rd question answered", vm.qaHistory.count == before + 4)
+            // THE OTHER BUG: the final speech-to-text pass timed out and came back empty → still answered
+            let q9 = UUID()
+            say("How do you handle a production outage", final: false, id: q9)   // live words shown
+            say("", id: q9)                                                       // final failed → ""
+            check("empty final keeps the live words and starts the wait", vm.autoAnswerCountdown == 2)
+            await sleep(2.5); await waitAnswered(before + 5)
+            check("and the question is answered", vm.qaHistory.count == before + 5)
             // 5. Statements never start the timer
             say("I worked at a bank for two years")
             check("a statement does not start the timer", vm.autoAnswerCountdown == nil)

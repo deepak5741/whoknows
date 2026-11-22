@@ -231,7 +231,7 @@ public class OverlayViewModel: ObservableObject {
             || Self.looksLikeQuestion(joined)
     }
 
-    private func autoAnswerFire() {
+    private func autoAnswerFire(waited: Int = 0) {
         autoAnswerTimer?.invalidate(); autoAnswerTimer = nil
         autoAnswerDeadline = nil
         autoAnswerCountdown = nil
@@ -239,8 +239,10 @@ public class OverlayViewModel: ObservableObject {
         let parts = unansweredOpenParts()
         guard !parts.isEmpty, openRoundHasQuestion() else { autoPending = false; return }
         // A previous answer is still being written: keep it pending and try again shortly
-        if qaHistory.last?.isLoading == true {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.autoAnswerFire() }
+        // ISSUE (guard): an answer stuck in "loading" (slow network) would hold every later question back
+        // forever. Wait for it at most ~15 s, then answer the new question anyway.
+        if qaHistory.last?.isLoading == true, waited < 30 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.autoAnswerFire(waited: waited + 1) }
             return
         }
         autoPending = false
@@ -276,6 +278,10 @@ public class OverlayViewModel: ObservableObject {
     }
     @Published public var claudeModel: String = "claude-sonnet-5-5" {
         didSet { teachingBrain.claudeModel = claudeModel }
+    }
+    /// FEATURE: Gemini model picker ("auto" = fastest that works, or one specific model)
+    @Published public var geminiModelChoice: String = "auto" {
+        didSet { teachingBrain.geminiModelChoice = geminiModelChoice }
     }
     /// Compact = small control bar + drop-down glass panel; Full = card layout with sidebar
     @Published public var isCompactStyle: Bool = true {
@@ -314,6 +320,7 @@ public class OverlayViewModel: ObservableObject {
         claudeKeyDraft = teachingBrain.claudeAPIKey
         provider = teachingBrain.provider
         claudeModel = teachingBrain.claudeModel
+        geminiModelChoice = teachingBrain.geminiModelChoice
         setupDualPipelines()
     }
 
@@ -468,8 +475,21 @@ public class OverlayViewModel: ObservableObject {
     func applyTranscript(_ r: WhisperTranscriptionEngine.Result) {
         if Self.logTranscripts, r.isFinal { print("📝 \(r.speaker): \(r.text)") }
         guard r.timestamp >= sessionStartedAt else { return }   // stale result from an older session
-        let text = r.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = r.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let now = Date()
+
+        // ISSUE: after many questions, auto-answer sometimes didn't fire even though the words had
+        //        appeared (as live/partial text) — the user had to press Assist by hand.
+        // CAUSE: when finals pile up, the final speech-to-text pass can time out and return "".
+        //        An empty final was treated as "turned out to be noise" and the sentence was deleted,
+        //        so auto-answer never saw a finished question.
+        // FIX:   if the final comes back empty but we already have live text for that utterance,
+        //        keep that text as the final instead of deleting it.
+        if r.isFinal, text.isEmpty,
+           let i = dialogueList.lastIndex(where: { $0.contains(r.utteranceID) }),
+           let p = dialogueList[i].parts.first(where: { $0.utteranceID == r.utteranceID }), !p.text.isEmpty {
+            text = p.text
+        }
 
         if !text.isEmpty { lastWordsAt[r.speaker] = now }
         // Debounce: a live (partial) transcript means they are still talking → reset the countdown
@@ -800,6 +820,7 @@ public class OverlayViewModel: ObservableObject {
 
     // MARK: - History navigation
 
+    public func selectOldest() { if !qaHistory.isEmpty { selectedIndex = 0 } }
     public func selectPrevious() { if selectedIndex > 0 { selectedIndex -= 1 } }
     public func selectNext() { if selectedIndex < qaHistory.count - 1 { selectedIndex += 1 } }
     public func selectLatest() { if !qaHistory.isEmpty { selectedIndex = qaHistory.count - 1 } }

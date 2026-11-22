@@ -18,11 +18,10 @@ struct GlassBackground<S: Shape>: View {
 
     var body: some View {
         let tint = t.isDark ? Color(hex: 0x16171A) : Color.white
-        let base = t.isDark ? 0.62 : 0.78
-        let opacity = solid ? 1.0 : min(1.0, base + (1 - base) * (1 - transparency / 50.0))
+        let g = Glass.levels(transparency, solid: solid)   // see Glass in TeachingOverlayView.swift
         ZStack {
-            if !solid { VisualEffectBlur(material: t.isDark ? .hudWindow : .popover) }
-            tint.opacity(max(0.35, opacity))
+            if g.blur > 0, !solid { VisualEffectBlur(material: t.isDark ? .hudWindow : .popover).opacity(g.blur) }
+            tint.opacity(g.tint)
         }
         .clipShape(shape)
         .overlay(shape.stroke(t.isDark ? Color.white.opacity(0.12) : Color.black.opacity(0.10), lineWidth: 1))
@@ -322,6 +321,7 @@ struct GlassAnswerPanel: View {
 /// Full code from a ⌘4 / "Code" answer: every line, monospaced, selectable,
 /// scrolls sideways for long lines, one-click copy.
 struct CodeBlock: View {
+    @Environment(\.wkSurface) private var surface
     @Environment(\.wk) private var t
     let code: String
     let language: String
@@ -374,7 +374,7 @@ struct CodeBlock: View {
                     .padding(10)
             }
         }
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(t.input))
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(t.input.opacity(surface)))
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(t.border, lineWidth: 1))
     }
 }
