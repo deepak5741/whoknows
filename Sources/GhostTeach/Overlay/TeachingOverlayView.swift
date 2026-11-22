@@ -1082,6 +1082,11 @@ struct SettingsScreen: View {
                 Toggle("", isOn: $vm.autoAnswer).toggleStyle(.switch).labelsHidden().tint(t.accent)
             }
             if vm.autoAnswer {
+                row("Also answer when I ask (test with your own voice)") {
+                    Toggle("", isOn: $vm.autoAnswerOnMyVoice).toggleStyle(.switch).labelsHidden().tint(t.accent)
+                }
+                Text("Off: only the other person's questions trigger an answer. Turn on to try it by speaking into your mic.")
+                    .font(.system(size: 11)).foregroundColor(t.text3).fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text("Wait after the question").font(.system(size: 12.5)).foregroundColor(t.text2)

@@ -132,6 +132,23 @@ public class OverlayViewModel: ObservableObject {
     private var autoAnswerTimer: Timer?
     private var autoAnswerDeadline: Date?
 
+    /// FEATURE: let auto-answer react to your own voice too (off by default, for testing without a call).
+    /// WHY: in a real interview your own words must NOT trigger answers, so "Me" is ignored unless this is on.
+    @Published public var autoAnswerOnMyVoice: Bool = false {
+        didSet { UserDefaults.standard.set(autoAnswerOnMyVoice, forKey: "wk.autoAnswerOnMyVoice") }
+    }
+    private func autoAnswerHears(_ speaker: String) -> Bool { speaker == "Others" || (autoAnswerOnMyVoice && speaker == "Me") }
+
+    /// A sentence that asks for something: has a "?", starts with a question word or an aux verb
+    /// ("how does…", "can you…"), or is a request ("tell me about…", "explain…", "walk me through…").
+    static func looksLikeQuestion(_ text: String) -> Bool {
+        if text.contains("?") { return true }
+        let t = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        guard t.split(separator: " ").count >= 3 else { return false }
+        let pattern = "^(?:(?:so|okay|ok|and|now|alright|right)[, ]+)*(?:what|what's|whats|who|whom|whose|when|where|why|how|which|can|could|would|will|do|does|did|is|are|was|were|have|has|should|shall|tell|explain|describe|walk|give|show|talk|share|compare|define|name|list|write|implement|design|suggest|discuss|elaborate|let's|lets)\\b"
+        return t.range(of: pattern, options: .regularExpression) != nil
+    }
+
     private func scheduleAutoAnswer() {
         autoAnswerTimer?.invalidate()
         guard autoAnswerDelay > 0 else { autoAnswerFire(); return }
@@ -204,6 +221,7 @@ public class OverlayViewModel: ObservableObject {
         if d.object(forKey: "wk.darkTheme") != nil { isDarkTheme = d.bool(forKey: "wk.darkTheme") }
         if d.object(forKey: "wk.transparency") != nil { transparencyPercent = d.double(forKey: "wk.transparency") }
         autoAnswer = d.bool(forKey: "wk.autoAnswer")
+        autoAnswerOnMyVoice = d.bool(forKey: "wk.autoAnswerOnMyVoice")
         if d.object(forKey: "wk.autoAnswerDelay") != nil { autoAnswerDelay = min(5, max(0, d.double(forKey: "wk.autoAnswerDelay"))) }
         if d.object(forKey: "wk.showTranscript") != nil { showLiveTranscript = d.bool(forKey: "wk.showTranscript") }
         if let len = d.string(forKey: "wk.answerLength") { answerLength = len }
@@ -348,7 +366,7 @@ public class OverlayViewModel: ObservableObject {
         let now = Date()
 
         // Debounce: the other person is still talking, so restart the wait before auto-answering
-        if autoAnswerDeadline != nil, r.speaker == "Others", !text.isEmpty { scheduleAutoAnswer() }
+        if autoAnswerDeadline != nil, autoAnswerHears(r.speaker), !text.isEmpty { scheduleAutoAnswer() }
 
         // Echo guard (speaker bleed into the mic)
         if r.speaker == "Me", !text.isEmpty, isEcho(text, at: r.timestamp) {
@@ -398,7 +416,13 @@ public class OverlayViewModel: ObservableObject {
             }
         }
 
-        if r.isFinal, autoAnswer, r.speaker == "Others", text.contains("?") {
+        // ISSUE: speaking into the mic never produced an automatic answer (only the button / shortcut did).
+        // CAUSE: (1) auto-answer only listened to "Others" (call audio), and your own mic is "Me";
+        //        (2) it needed a literal "?" in the transcript, but speech-to-text often leaves it out
+        //        ("tell me about yourself", "how does a closure work" have no question mark).
+        // FIX: (1) new setting "Also answer when I ask" (autoAnswerOnMyVoice) for testing with your own voice;
+        //      (2) looksLikeQuestion() also accepts question words and requests ("tell me", "explain", ...).
+        if r.isFinal, autoAnswer, autoAnswerHears(r.speaker), Self.looksLikeQuestion(text) {
             scheduleAutoAnswer()   // waits autoAnswerDelay seconds of quiet, then answers
         }
     }

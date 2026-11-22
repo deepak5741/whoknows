@@ -288,15 +288,29 @@ extension SelfTest {
             try? await Task.sleep(nanoseconds: 1_500_000_000)                   // 6 s in: 4 s of quiet
             check("answered once after the quiet delay", vm.qaHistory.count == before + 1)
             check("countdown cleared", vm.autoAnswerCountdown == nil)
+            // Question detection without a "?" and the "Me" voice option
+            check("detects 'tell me about yourself'", OverlayViewModel.looksLikeQuestion("Tell me about yourself"))
+            check("detects 'how does a closure work'", OverlayViewModel.looksLikeQuestion("so how does a closure work"))
+            check("ignores a plain statement", !OverlayViewModel.looksLikeQuestion("I worked at a bank for two years"))
+            vm.autoAnswerDelay = 1
+            vm.applyTranscript(.init(speaker: "Me", utteranceID: UUID(), text: "Tell me about yourself", isFinal: true, timestamp: Date()))
+            check("my own voice ignored by default", vm.autoAnswerCountdown == nil)
+            vm.autoAnswerOnMyVoice = true
+            vm.applyTranscript(.init(speaker: "Me", utteranceID: UUID(), text: "Tell me about yourself", isFinal: true, timestamp: Date()))
+            check("my voice answers when the option is on", vm.autoAnswerCountdown != nil)
+            try? await Task.sleep(nanoseconds: 1_600_000_000)
+            check("and it answered", vm.qaHistory.count == before + 2)
+            vm.autoAnswerOnMyVoice = false
+            vm.autoAnswerDelay = 3
             // Cancel
             say("What is a closure?", final: true, id: UUID())
             vm.cancelAutoAnswer()
             try? await Task.sleep(nanoseconds: 3_500_000_000)
-            check("Cancel stops the answer", vm.qaHistory.count == before + 1)
+            check("Cancel stops the answer", vm.qaHistory.count == before + 2)
             // No wait at all
             vm.autoAnswerDelay = 0
             say("What is a promise?", final: true, id: UUID())
-            check("delay 0 answers immediately", vm.qaHistory.count == before + 2)
+            check("delay 0 answers immediately", vm.qaHistory.count == before + 3)
             print(ok ? "ALL PASS" : "SOME FAILED"); exit(ok ? 0 : 1)
         }
         RunLoop.main.run(); exit(0)
