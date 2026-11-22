@@ -165,8 +165,19 @@ public class OverlayViewModel: ObservableObject {
         autoAnswerTimer = t
     }
 
+    /// Normalised text of the last question answered automatically (to never answer the same words twice)
+    private var lastAutoAnswered: (text: String, at: Date)?
+
     private func autoAnswerFire() {
         cancelAutoAnswer()
+        // Only answer words from an open round of someone we listen to
+        guard let block = dialogueList.last(where: { $0.isOpen && autoAnswerHears($0.speaker) }) else { return }
+        let key = block.text.lowercased().filter { $0.isLetter || $0.isNumber || $0 == " " }
+        guard !key.isEmpty else { return }
+        if let last = lastAutoAnswered, last.text == key, Date().timeIntervalSince(last.at) < 90 { return }
+        // A previous answer is still being written: don't stack a second one on top of it
+        if qaHistory.last?.isLoading == true { return }
+        lastAutoAnswered = (key, Date())
         requestWhatShouldISay()
     }
 
@@ -278,6 +289,23 @@ public class OverlayViewModel: ObservableObject {
             .sorted { $0.at < $1.at }
     }
 
+    // FEATURE: "listening" indicator while someone is speaking.
+    // WHY: with the transcript hidden by default nothing on screen moved while a question was being
+    //      asked, so it looked like the app was idle. An animated wave now shows who is being heard.
+    // HOW: the audio-level callbacks call noteSpeaking(); a level above the same threshold the level
+    //      meter uses sets `speakingWho`, and it clears 0.8 s after the last loud moment (so it doesn't
+    //      flicker between words).
+    @Published public var speakingWho: String? = nil
+    private var speakingClear: DispatchWorkItem?
+    func noteSpeaking(_ who: String, level: Float) {
+        guard isRecording, level > 0.04 else { return }
+        if speakingWho != who { speakingWho = who }
+        speakingClear?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.speakingWho = nil }
+        speakingClear = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: w)
+    }
+
     // MARK: - Pipelines
 
     private func setupDualPipelines() {
@@ -285,6 +313,7 @@ public class OverlayViewModel: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 self.micLevel = self.isMuted ? 0.0 : level
+                if !self.isMuted { self.noteSpeaking("Me", level: level) }
             }
         }
         micEngine.onSegment = { [weak self] seg in
@@ -300,6 +329,7 @@ public class OverlayViewModel: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 self.systemAudioLevel = self.isOthersMuted ? 0.0 : level
+                if !self.isOthersMuted { self.noteSpeaking("Others", level: level) }
             }
         }
         systemEngine.onSegment = { [weak self] seg in
@@ -422,7 +452,14 @@ public class OverlayViewModel: ObservableObject {
         //        ("tell me about yourself", "how does a closure work" have no question mark).
         // FIX: (1) new setting "Also answer when I ask" (autoAnswerOnMyVoice) for testing with your own voice;
         //      (2) looksLikeQuestion() also accepts question words and requests ("tell me", "explain", ...).
-        if r.isFinal, autoAnswer, autoAnswerHears(r.speaker), Self.looksLikeQuestion(text) {
+        // ISSUE: enabling auto-answer produced TWO answers for one question.
+        // CAUSE: a final transcript can arrive again after its round was already answered and sealed
+        //        (late re-delivery of a split/updated utterance). It still looked like a question, so a
+        //        second countdown started and asked the AI again (with no open words, or the same ones).
+        // FIX: only start the wait for words that are still in an OPEN round, and at fire time skip it
+        //      if there is nothing new to answer (autoAnswerFire checks the open round + last question).
+        if r.isFinal, autoAnswer, autoAnswerHears(r.speaker), Self.looksLikeQuestion(text),
+           dialogueList.last(where: { $0.contains(r.utteranceID) })?.isOpen == true {
             scheduleAutoAnswer()   // waits autoAnswerDelay seconds of quiet, then answers
         }
     }

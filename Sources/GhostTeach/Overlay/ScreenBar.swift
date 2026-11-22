@@ -72,6 +72,16 @@ struct AutoAnswerNote: View {
     @Environment(\.wk) private var t
 
     var body: some View {
+        if vm.autoAnswerCountdown == nil, vm.isRecording, let who = vm.speakingWho {
+            // Someone is talking: moving wave, so the user can see something is happening
+            HStack(spacing: 8) {
+                ListeningWave(color: t.accent)
+                Text(who == "Me" ? "Hearing you…" : "Hearing them…")
+                    .font(.system(size: 12, weight: .medium)).foregroundColor(t.text2)
+                Spacer(minLength: 0)
+            }
+            .transition(.opacity)
+        }
         if let s = vm.autoAnswerCountdown {
             HStack(spacing: 8) {
                 Image(systemName: "questionmark.bubble").font(.system(size: 12, weight: .semibold)).foregroundColor(t.accent)
@@ -81,6 +91,23 @@ struct AutoAnswerNote: View {
                 Button("Answer now") { vm.requestWhatShouldISay() }.buttonStyle(SecondaryButtonStyle(height: 24))
                 Button("Cancel") { vm.cancelAutoAnswer() }.buttonStyle(SecondaryButtonStyle(height: 24))
             }
+        }
+    }
+}
+
+/// Five bars moving up and down, like an audio wave. Drawn from the clock, so it needs no state.
+struct ListeningWave: View {
+    let color: Color
+    var body: some View {
+        TimelineView(.animation) { ctx in
+            let t = ctx.date.timeIntervalSinceReferenceDate
+            HStack(alignment: .center, spacing: 3) {
+                ForEach(0..<5, id: \.self) { i in
+                    let h = 4 + 12 * abs(sin(t * 6 + Double(i) * 0.9))
+                    Capsule().fill(color).frame(width: 3, height: h)
+                }
+            }
+            .frame(height: 18)
         }
     }
 }

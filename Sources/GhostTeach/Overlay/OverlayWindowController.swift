@@ -169,6 +169,8 @@ class OverlayWindowController {
         let shots: [(String, () -> Void)] = [
             ("live-round", { vm.isRecording = true; vm.sessionDuration = 252; fillRound() }),
             ("live-no-transcript", { vm.showLiveTranscript = false }),
+            ("listening-wave", { vm.showLiveTranscript = false; vm.speakingWho = "Others" }),
+            ("auto-countdown", { vm.speakingWho = nil; vm.autoAnswerCountdown = 3 }),
             ("after-assist", {
                 vm.showLiveTranscript = true
                 vm.qaHistory = [QAEntry(question: "Can you walk me through a DCF?", sessionTime: "04:12", answer: sample, isLoading: false)]

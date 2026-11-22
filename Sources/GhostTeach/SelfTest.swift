@@ -279,7 +279,8 @@ extension SelfTest {
         }
         let before = vm.qaHistory.count
         Task { @MainActor in
-            say("Tell me about a time you led a team?", final: true, id: UUID())
+            let q1 = UUID()
+            say("Tell me about a time you led a team?", final: true, id: q1)
             check("question heard: countdown starts", vm.autoAnswerCountdown != nil)
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             say("and how did you handle conflict", final: false, id: UUID())   // still talking: restart
@@ -288,6 +289,18 @@ extension SelfTest {
             try? await Task.sleep(nanoseconds: 1_500_000_000)                   // 6 s in: 4 s of quiet
             check("answered once after the quiet delay", vm.qaHistory.count == before + 1)
             check("countdown cleared", vm.autoAnswerCountdown == nil)
+            // The same final arrives again after the round was answered: must NOT give a second answer
+            say("Tell me about a time you led a team?", final: true, id: q1)
+            check("late re-delivery does not start a countdown", vm.autoAnswerCountdown == nil)
+            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            check("still exactly one answer (no duplicate)", vm.qaHistory.count == before + 1)
+            // The listening wave state
+            vm.isRecording = true
+            vm.noteSpeaking("Others", level: 0.3)
+            check("speaking indicator turns on", vm.speakingWho == "Others")
+            try? await Task.sleep(nanoseconds: 1_100_000_000)
+            check("and turns off after silence", vm.speakingWho == nil)
+            vm.isRecording = false
             // Question detection without a "?" and the "Me" voice option
             check("detects 'tell me about yourself'", OverlayViewModel.looksLikeQuestion("Tell me about yourself"))
             check("detects 'how does a closure work'", OverlayViewModel.looksLikeQuestion("so how does a closure work"))
