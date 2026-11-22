@@ -170,9 +170,12 @@ public class TeachingBrain {
     // is frequently overloaded (503). Try a list, remember what worked, skip retired
     // models, and hedge: if the first model is slow, race the next one.
     // Fast "lite" models first: in timing tests they answered in 1-5 s, the bigger/preview ones often hung.
+    // Checked against a real free-tier key (2026-11-22): the 4 lite models answer; the bigger flash models
+    // hit the free daily quota quickly (429); gemini-2.5-flash was removed (404 "no longer available to
+    // new users").
     public static let modelCandidates = [
-        "gemini-3.1-flash-lite", "gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3-flash-preview",
-        "gemini-flash-latest", "gemini-3.8-flash", "gemini-2.5-flash"
+        "gemini-3.1-flash-lite", "gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview",
+        "gemini-3-flash-preview", "gemini-flash-latest", "gemini-3.8-flash"
     ]
     /// FEATURE: Gemini model picker (like Claude's). "auto" = try the list and use whichever works fastest;
     /// a model name = always that model (others only if it fails or is retired).
@@ -304,7 +307,9 @@ public class TeachingBrain {
                                                                     refinement: refinement, attachment: attachment)
                         return .answer(a, model)
                     } catch {
-                        if (error as? URLError)?.code == .timedOut { self.lock.withLock { _ = self.slowModels.insert(model) } }
+                        // Timed out, or out of free-tier quota (429): try it last for the rest of this session
+                        let quota = (error as NSError).domain == "GeminiAPI" && (error as NSError).code == 429
+                        if quota || (error as? URLError)?.code == .timedOut { self.lock.withLock { _ = self.slowModels.insert(model) } }
                         return .failed
                     }
                 }
