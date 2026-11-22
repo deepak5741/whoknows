@@ -445,7 +445,8 @@ struct ContentColumn: View {
             if ScreenBar.isVisible(vm) {
                 ScreenBar(vm: vm).padding(.horizontal, 16).padding(.bottom, 10)
             }
-            if vm.isRecording || !vm.liveRound.isEmpty {
+            // Hidden when Settings › Appearance › Show live transcript is off
+            if vm.showLiveTranscript, vm.isRecording || !vm.liveRound.isEmpty {
                 LiveRoundView(vm: vm, maxHeight: vm.selectedEntry == nil ? 220 : 110)
                     .padding(.horizontal, 12)
                     .padding(.bottom, 4)
@@ -1054,6 +1055,14 @@ struct SettingsScreen: View {
             row(keyHelp("Focus mode (solid)", .focusMode)) {
                 Toggle("", isOn: Binding(get: { vm.isFocusMode }, set: { _ in vm.toggleFocusMode() }))
                     .toggleStyle(.switch).labelsHidden().tint(t.accent)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                row("Show live transcript") {
+                    Toggle("", isOn: $vm.showLiveTranscript).toggleStyle(.switch).labelsHidden().tint(t.accent)
+                }
+                Text("Off hides the You / Them text. It still listens, and answers work the same.")
+                    .font(.system(size: 11)).foregroundColor(t.text3)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

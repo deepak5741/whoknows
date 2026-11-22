@@ -312,6 +312,7 @@ You're set. 🎉
 - **Move:** drag the panel's background.
 - **Layouts:** *Compact* (control bar + panel) or *Full* (with question history). Settings → Appearance.
 - **Theme and transparency:** Settings → Appearance.
+- **Hide the transcript:** Settings → Appearance → *Show live transcript* off. It still listens, and ⌘K answers work the same; only the You / Them text is hidden.
 - **Tech words:** Settings → *Your tech terms*. Add names it should always spell right (e.g. `Pinia, Nuxt, Razorpay`).
 
 ---

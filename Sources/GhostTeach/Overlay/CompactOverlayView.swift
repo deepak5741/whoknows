@@ -282,7 +282,8 @@ struct GlassAnswerPanel: View {
                 .frame(maxHeight: .infinity)
                 // With code on screen, the transcript box only appears once someone speaks
                 let hasCode = e.answer?.code.isEmpty == false
-                if hasCode ? !vm.liveRound.isEmpty : (vm.isRecording || !vm.liveRound.isEmpty) {
+                // Hidden entirely when Settings › Appearance › Show live transcript is off
+                if vm.showLiveTranscript, hasCode ? !vm.liveRound.isEmpty : (vm.isRecording || !vm.liveRound.isEmpty) {
                     LiveRoundView(vm: vm, maxHeight: hasCode ? 64 : 120)
                         .padding(.horizontal, 10)
                 }
@@ -297,9 +298,16 @@ struct GlassAnswerPanel: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.top, 6)
-                if vm.isRecording || !vm.liveRound.isEmpty {
+                if vm.showLiveTranscript, vm.isRecording || !vm.liveRound.isEmpty {
                     LiveRoundView(vm: vm, maxHeight: .infinity)
                         .padding(.horizontal, 10)
+                } else if !vm.showLiveTranscript, vm.isRecording {
+                    // Transcript hidden: say that it is still listening, so the empty panel isn't confusing
+                    Text("Transcript is hidden. Still listening — press \(keyLabel(.assist).isEmpty ? "Assist" : keyLabel(.assist)) when you're asked something.")
+                        .font(.system(size: 12)).foregroundColor(t.text3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 14)
+                    Spacer(minLength: 0)
                 } else {
                     Spacer(minLength: 0)
                 }

@@ -168,7 +168,9 @@ class OverlayWindowController {
         }
         let shots: [(String, () -> Void)] = [
             ("live-round", { vm.isRecording = true; vm.sessionDuration = 252; fillRound() }),
+            ("live-no-transcript", { vm.showLiveTranscript = false }),
             ("after-assist", {
+                vm.showLiveTranscript = true
                 vm.qaHistory = [QAEntry(question: "Can you walk me through a DCF?", sessionTime: "04:12", answer: sample, isLoading: false)]
                 vm.selectedIndex = 0
                 for i in vm.dialogueList.indices { vm.dialogueList[i].isOpen = false }   // what Assist does

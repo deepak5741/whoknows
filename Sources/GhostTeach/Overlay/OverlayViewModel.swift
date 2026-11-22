@@ -95,6 +95,17 @@ public class OverlayViewModel: ObservableObject {
     @Published public var transparencyPercent: Double = 10.0 {
         didSet { UserDefaults.standard.set(transparencyPercent, forKey: "wk.transparency") }
     }
+    /// FEATURE (requested): option to hide the live transcript from the UI.
+    /// WHY:  some users find the scrolling "You / Them" text distracting, or don't want it
+    ///       visible on screen at all during a call.
+    /// HOW:  only the transcript VIEWS are hidden (LiveRoundView in both layouts).
+    ///       Listening, transcription, ⌘K answers and auto-answer keep working, because
+    ///       they read vm.liveRound / dialogueList, which are still filled.
+    ///       Saved in UserDefaults "wk.showTranscript"; default ON (same as before).
+    @Published public var showLiveTranscript: Bool = true {
+        didSet { UserDefaults.standard.set(showLiveTranscript, forKey: "wk.showTranscript") }
+    }
+
     @Published public var autoAnswer: Bool = false {
         didSet { UserDefaults.standard.set(autoAnswer, forKey: "wk.autoAnswer") }
     }
@@ -136,6 +147,7 @@ public class OverlayViewModel: ObservableObject {
         if d.object(forKey: "wk.darkTheme") != nil { isDarkTheme = d.bool(forKey: "wk.darkTheme") }
         if d.object(forKey: "wk.transparency") != nil { transparencyPercent = d.double(forKey: "wk.transparency") }
         autoAnswer = d.bool(forKey: "wk.autoAnswer")
+        if d.object(forKey: "wk.showTranscript") != nil { showLiveTranscript = d.bool(forKey: "wk.showTranscript") }
         if let len = d.string(forKey: "wk.answerLength") { answerLength = len }
         if let sub = d.string(forKey: "wk.subject") { subject = sub }
         if d.object(forKey: "wk.compactStyle") != nil { isCompactStyle = d.bool(forKey: "wk.compactStyle") }
