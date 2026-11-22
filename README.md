@@ -14,7 +14,7 @@
   <img alt="Apple Silicon" src="https://img.shields.io/badge/Apple%20Silicon-M1%E2%80%93M4-111111">
   <img alt="Swift" src="https://img.shields.io/badge/Swift-5.9%2B-F05138?logo=swift&logoColor=white">
   <img alt="whisper.cpp" src="https://img.shields.io/badge/speech-whisper.cpp-2F6FEB">
-  <img alt="Gemini" src="https://img.shields.io/badge/AI-Gemini-8E75FF">
+  <img alt="Gemini" src="https://img.shields.io/badge/AI-Gemini%20%7C%20Claude-8E75FF">
   <img alt="License" src="https://img.shields.io/badge/license-proprietary-lightgrey">
 </p>
 
@@ -73,7 +73,8 @@
 | **whisper.cpp** | 1.9+ (tested 1.9.5) | Speech-to-text engine (`whisper-server`, `whisper-cli`) |
 | **Disk space** | ~1 GB | ~800 MB of Whisper models + the app |
 | **Gemini API key** | free | Writes the answers. [Get one here](https://aistudio.google.com/apikey) |
-| **Internet** | – | Only for Gemini answers. Speech-to-text works offline. |
+| **Claude API key** | optional, paid | Use Claude instead of, or together with, Gemini. [Get one here](https://console.anthropic.com/) (billed per use) |
+| **Internet** | – | Only for the AI answers. Speech-to-text works offline. |
 
 ---
 
@@ -105,7 +106,7 @@ git clone https://github.com/deepak5741/whoknows.git ~/whoknows && cd ~/whoknows
 open "/Applications/Who Knows.app"
 ```
 
-Then add your Gemini key in the app (**Settings → Gemini API key**) and allow the permissions macOS asks for. Details for every step are below.
+Then add your key in the app (**Settings → AI provider**) and allow the permissions macOS asks for. Details for every step are below.
 
 ---
 
@@ -218,7 +219,7 @@ To only build it without installing (output: `.build/app/Who Knows.app`):
 ./scripts/build-app.sh --no-install
 ```
 
-### Step 7 — Add your Gemini API key
+### Step 7 — Add your API key (Gemini, Claude, or both)
 
 1. Get a free key at **[aistudio.google.com/apikey](https://aistudio.google.com/apikey)** → **Create API key** → copy it.
 2. Open the app:
@@ -226,7 +227,17 @@ To only build it without installing (output: `.build/app/Who Knows.app`):
    open "/Applications/Who Knows.app"
    ```
 3. Click the **⚙︎ Settings** (sliders) icon → **Gemini API key** → **Paste from clipboard** → **Save**.
-   It shows **Connected** when the key works.
+   It shows **Saved and verified** when the key works.
+4. *(Optional)* Add a **Claude API key** the same way. Create it at **[console.anthropic.com](https://console.anthropic.com/)** (needs prepaid credits).
+5. Pick the AI under **Settings → AI provider**:
+
+| Choice | What happens |
+|---|---|
+| **Gemini** | Every answer comes from Gemini. |
+| **Claude** | Every answer comes from Claude. Choose the model: Sonnet 5.5 (default), Opus 5.5 or Haiku 5.5. |
+| **Auto** | Each question goes to **both** at once. The first good answer is used. With only one key it uses that one. |
+
+If the chosen AI has no key but the other one does, the app uses the other one.
 
 <details>
 <summary><b>Other ways to set the key</b></summary>
@@ -241,12 +252,13 @@ cp config.example.json ~/.ghostteach_config.json
 open -e ~/.ghostteach_config.json
 ```
 
-Replace `YOUR_GEMINI_API_KEY` with your key and save.
+Replace `YOUR_GEMINI_API_KEY` (and `YOUR_CLAUDE_API_KEY`, if you use Claude) with your keys and save.
 
 Or as an environment variable (useful for development runs):
 
 ```bash
 export GEMINI_API_KEY="your-key-here"
+export ANTHROPIC_API_KEY="your-claude-key-here"   # optional
 ```
 
 </details>
@@ -417,7 +429,7 @@ Allow **Who Knows** under **Privacy & Security → Accessibility**, then quit an
 <details>
 <summary><b>Answers don't appear, or say there's no key</b></summary>
 
-Open **Settings → Gemini API key**. It should say **Connected**. If not, create a new key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) and paste it again.
+Open **Settings → AI provider** and check each key says **Key set** and **Saved and verified**. If not, create a new key ([Gemini](https://aistudio.google.com/apikey), [Claude](https://console.anthropic.com/)) and paste it again. A Claude error such as "no credits left" means the Anthropic account needs credits.
 
 </details>
 
@@ -450,7 +462,7 @@ open "/Applications/Who Knows.app"
 ## 🔒 Privacy
 
 - **Audio never leaves your Mac.** Speech-to-text runs locally with whisper.cpp.
-- **Only when you ask**, the question, recent transcript, your session notes and any screenshot or copied text are sent to Google's Gemini API to write the answer.
+- **Only when you ask**, the question, recent transcript, your session notes and any screenshot or copied text are sent to the AI you chose (Google's Gemini API, Anthropic's Claude API, or both in Auto mode) to write the answer.
 - **Screen and clipboard are only read when you press their shortcut.** The clipboard is only read for things you copied after the session started, and never for Who Knows' own copies.
 - **Session context** (resume, notes) is stored only on your Mac (`~/Library/Application Support/WhoKnows/`) until you click **Clear all** on the first screen.
 - The overlay is **excluded from screen sharing and screenshots** (unless you turn on ⌘⇧G).
@@ -511,8 +523,8 @@ Built-in self-tests (they print `PASS` / `FAIL`):
 | `.build/debug/WhoKnows --clipboard-test` | Only copies made during the session are read |
 | `.build/debug/WhoKnows --debounce-test` | Screenshots within 5 s are sent together, then cleared |
 | `.build/debug/WhoKnows --screen-test out.jpg` | Takes one screenshot |
-| `.build/debug/WhoKnows --image-ask screen-bug "" a.png b.png` | Sends images to Gemini as Find bug (also `screen-review`, `screen-optimize`, `screen-explain`, `screen`) |
-| `.build/debug/WhoKnows --ask "question"` | One Gemini answer |
+| `.build/debug/WhoKnows --image-ask screen-bug "" a.png b.png` | Sends images to the AI as Find bug (also `screen-review`, `screen-optimize`, `screen-explain`, `screen`) |
+| `.build/debug/WhoKnows --ask "question"` | One answer from the selected AI |
 | `.build/debug/WhoKnows --context-ask "question" resume.pdf` | Answer using an uploaded file |
 | `.build/debug/WhoKnows --fix-terms "text"` | Tech-term spelling fixes |
 
@@ -563,14 +575,14 @@ Resume/notes ─► SessionContext (PDF, Word, Excel, PowerPoint, images via OCR
 .
 ├── Package.swift
 ├── Sources/GhostTeach/        # app source (internal codename: GhostTeach)
-│   ├── AI/                    # Gemini, session context, screen + clipboard
+│   ├── AI/                    # Gemini + Claude, session context, screen + clipboard
 │   ├── Audio/                 # mic + call audio capture
 │   ├── Overlay/               # SwiftUI overlay, settings, setup screen
 │   └── Transcription/         # whisper.cpp servers
 ├── Resources/                 # Info.plist, app icon, models/ (git-ignored)
 ├── scripts/                   # build-app.sh, download-models.sh
 ├── docs/                      # logo + screenshots
-└── config.example.json        # Gemini key template
+└── config.example.json        # API key template
 ```
 
 </details>

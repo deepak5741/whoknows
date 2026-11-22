@@ -28,6 +28,31 @@ public struct AnswerModel: Equatable {
 public class TeachingBrain {
 
     public var geminiAPIKey: String = ""
+
+    // FEATURE: choose the AI — Gemini, Claude, or Auto.
+    // WHY: the user wanted Claude as well as Gemini, and a mode that sends the request to
+    //      both and uses whichever answers first (fastest answer during a live call).
+    // HOW: `provider` is saved in UserDefaults. gemini/claude use that one (and fall back to
+    //      the other only if the chosen one has no key). auto races every provider that has a
+    //      key and keeps the first good answer, cancelling the slower request.
+    public enum Provider: String, CaseIterable {
+        case gemini, claude, auto
+        public var label: String { switch self { case .gemini: "Gemini"; case .claude: "Claude"; case .auto: "Auto" } }
+    }
+    public var provider: Provider = Provider(rawValue: UserDefaults.standard.string(forKey: "wk.provider") ?? "") ?? .auto {
+        didSet { UserDefaults.standard.set(provider.rawValue, forKey: "wk.provider") }
+    }
+    public var claudeAPIKey: String = ""
+    /// Sonnet 5.5 by default: near-Opus quality but faster and cheaper, which suits a live call.
+    public static let claudeModels = ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"]
+    public var claudeModel: String = UserDefaults.standard.string(forKey: "wk.claudeModel") ?? "claude-sonnet-5-5" {
+        didSet { UserDefaults.standard.set(claudeModel, forKey: "wk.claudeModel") }
+    }
+    public var hasGeminiKey: Bool { !geminiAPIKey.isEmpty }
+    public var hasClaudeKey: Bool { !claudeAPIKey.isEmpty }
+    /// True when the selected mode has at least one key to work with
+    public var hasAnyKey: Bool { hasGeminiKey || hasClaudeKey }
+
     public var currentSubject: String = "General"
     public var answerLength: String = "Medium" // "Short", "Medium", "Detailed"
     /// Resume / job / notes the user gave for this session (plain text, "" if none)
@@ -71,30 +96,53 @@ public class TeachingBrain {
         loadAPIKey()
     }
 
-    /// Load API key from environment or ~/.ghostteach_config.json
-    public func loadAPIKey() {
-        if let envKey = ProcessInfo.processInfo.environment["GEMINI_API_KEY"], !envKey.isEmpty {
-            self.geminiAPIKey = envKey
-            return
-        }
+    private var configPath: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ghostteach_config.json") }
 
-        let configPath = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ghostteach_config.json")
-        if let data = try? Data(contentsOf: configPath),
-           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let key = json["gemini_api_key"] as? String {
-            self.geminiAPIKey = key
+    /// Load both API keys from the environment or ~/.ghostteach_config.json
+    /// ISSUE: only a Gemini key was loaded, and an env key returned early.
+    /// FIX: each key is resolved on its own (env var wins, else the config file).
+    public func loadAPIKey() {
+        let env = ProcessInfo.processInfo.environment
+        let json = (try? Data(contentsOf: configPath))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        geminiAPIKey = [env["GEMINI_API_KEY"], json["gemini_api_key"] as? String].compactMap { $0 }.first { !$0.isEmpty } ?? ""
+        claudeAPIKey = [env["ANTHROPIC_API_KEY"], json["claude_api_key"] as? String].compactMap { $0 }.first { !$0.isEmpty } ?? ""
+    }
+
+    /// Writes both keys. ISSUE: saving one key must not wipe the other, so the file always holds both.
+    private func writeConfig() {
+        var dict: [String: Any] = [:]
+        if !geminiAPIKey.isEmpty { dict["gemini_api_key"] = geminiAPIKey }
+        if !claudeAPIKey.isEmpty { dict["claude_api_key"] = claudeAPIKey }
+        if let data = try? JSONSerialization.data(withJSONObject: dict, options: .prettyPrinted) {
+            try? data.write(to: configPath)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configPath.path)
         }
     }
 
     /// Save Gemini API key to ~/.ghostteach_config.json
-    public func saveAPIKey(_ key: String) {
-        self.geminiAPIKey = key
-        let configPath = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ghostteach_config.json")
-        let dict: [String: Any] = ["gemini_api_key": key]
-        if let data = try? JSONSerialization.data(withJSONObject: dict, options: .prettyPrinted) {
-            try? data.write(to: configPath)
-        }
+    public func saveAPIKey(_ key: String) { geminiAPIKey = key; writeConfig() }
+    /// Save Claude (Anthropic) API key to ~/.ghostteach_config.json
+    public func saveClaudeKey(_ key: String) { claudeAPIKey = key; writeConfig() }
+
+    /// Checks a Claude key against the Anthropic Models API. Returns nil when valid, else a short reason.
+    public func validateClaudeKey(_ key: String) async -> String? {
+        guard !key.isEmpty, let url = URL(string: "https://api.anthropic.com/v1/models?limit=1") else { return "Key is empty" }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 8
+        req.setValue(key, forHTTPHeaderField: "x-api-key")
+        req.setValue(Self.anthropicVersion, forHTTPHeaderField: "anthropic-version")
+        do {
+            let (_, resp) = try await URLSession.shared.data(for: req)
+            switch (resp as? HTTPURLResponse)?.statusCode ?? 0 {
+            case 200: return nil
+            case 401, 403: return "Claude rejected this key"
+            case 429: return nil
+            default: return "Could not verify the key right now"
+            }
+        } catch { return "No internet connection to verify the key" }
     }
+    static let anthropicVersion = "2026-10-21"
 
     /// Checks a key against the Gemini API. Returns nil when valid, else a short reason.
     public func validateKey(_ key: String) async -> String? {
@@ -181,12 +229,36 @@ public class TeachingBrain {
                                     attachment: Attachment? = nil) async -> AnswerModel {
         // Code appears only when asked for: the Code button / ⌘4, or the question directly asks for it
         let refinement = (refinement == "standard" && Self.explicitlyAsksForCode(question)) ? "code" : refinement
-        if !geminiAPIKey.isEmpty {
-            if let answer = await askGemini(question: question, context: context, refinement: refinement, attachment: attachment) {
-                lock.withLock { _lastError = nil }
+        // Which providers to use, in order. Auto = all with a key, raced. Gemini/Claude = the
+        // chosen one first, the other only as a fallback when the chosen one has no key.
+        var order: [Provider] = switch provider {
+        case .gemini: [.gemini, .claude]
+        case .claude: [.claude, .gemini]
+        case .auto: [.gemini, .claude]
+        }
+        order = order.filter { $0 == .gemini ? hasGeminiKey : hasClaudeKey }
+        if provider != .auto { order = Array(order.prefix(1)) }
+
+        if !order.isEmpty {
+            lock.withLock { _lastError = nil }
+            let ask: (Provider) async -> (AnswerModel, String)? = { p in
+                p == .gemini
+                    ? await self.askGemini(question: question, context: context, refinement: refinement, attachment: attachment)
+                    : await self.askClaude(question: question, context: context, refinement: refinement, attachment: attachment)
+            }
+            // FEATURE: Auto — race the providers, first good answer wins, the slower one is cancelled.
+            let winner: (AnswerModel, String)? = await withTaskGroup(of: (AnswerModel, String)?.self) { group in
+                for p in order { group.addTask { await ask(p) } }
+                for await result in group {
+                    if let result { group.cancelAll(); return result }
+                }
+                return nil
+            }
+            if let (answer, model) = winner {
+                lock.withLock { _lastError = nil; _activeModel = model }
                 return answer
             }
-            print("⚠️ Gemini failed: \(lastError ?? "unknown"), using offline answer")
+            print("⚠️ AI failed: \(lastError ?? "unknown"), using offline answer")
         } else {
             lock.withLock { _lastError = nil }
         }
@@ -195,11 +267,11 @@ public class TeachingBrain {
 
     private enum Outcome { case answer(AnswerModel, String), failed, hedge }
 
-    private func askGemini(question: String, context: String, refinement: String, attachment: Attachment?) async -> AnswerModel? {
+    private func askGemini(question: String, context: String, refinement: String, attachment: Attachment?) async -> (AnswerModel, String)? {
         let models = orderedModels()
         guard !models.isEmpty else { lock.withLock { _lastError = "No Gemini model available for this key" }; return nil }
 
-        return await withTaskGroup(of: Outcome.self) { group in
+        return await withTaskGroup(of: Outcome.self) { group -> (AnswerModel, String)? in
             var next = 0
             var inFlight = 0
             func launch() -> Bool {
@@ -223,9 +295,11 @@ public class TeachingBrain {
                 switch outcome {
                 case .answer(let a, let model):
                     group.cancelAll()
-                    lock.withLock { stickyModel = model; _activeModel = model }
+                    // _activeModel is set by the caller for the winning provider (a slower racing
+                    // provider must not overwrite it).
+                    lock.withLock { stickyModel = model }
                     UserDefaults.standard.set(model, forKey: "wk.geminiModel")
-                    return a
+                    return (a, model)
                 case .failed:
                     inFlight -= 1
                     if !launch() && inFlight == 0 { group.cancelAll(); return nil }
@@ -311,6 +385,21 @@ public class TeachingBrain {
         }
     }
 
+    /// The user-turn text shared by every provider (context, image note, question, instruction)
+    private func buildPrompt(question: String, context: String, refinement: String, attachment: Attachment?) -> String {
+        let contextBlock = context.isEmpty ? "" : "Conversation so far:\n\(context)\n\n"
+        let isScreen = Self.screenModes.contains(refinement)
+        let n = attachment?.count ?? 0
+        let imageNote: String
+        if isScreen && n > 1 {
+            imageNote = "\(n) screenshots are attached, in the order they were taken within a few seconds. Treat them as ONE view of the same thing (often the same code scrolled, or related screens): combine them and don't repeat yourself.\n"
+        } else if attachment != nil && !isScreen && refinement != "clipboard" {
+            imageNote = "An image is attached: it's what was on screen or copied, so use it.\n"
+        } else { imageNote = "" }
+        let promptText = "\(contextBlock)\(imageNote)Question to answer: \"\(question)\"\nInstruction: \(refinementInstruction(refinement))\nSubject: \(currentSubject). Length: \(answerLength).\nReturn valid JSON with sayThis, keyPoints, likelyFollowUp, code, language."
+        return promptText
+    }
+
     // ── Real Gemini API Integration ──
     private func callGeminiStructured(model: String, question: String, context: String, refinement: String,
                                       attachment: Attachment? = nil) async throws -> AnswerModel {
@@ -324,16 +413,7 @@ public class TeachingBrain {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(geminiAPIKey, forHTTPHeaderField: "x-goog-api-key")
 
-        let contextBlock = context.isEmpty ? "" : "Conversation so far:\n\(context)\n\n"
-        let isScreen = Self.screenModes.contains(refinement)
-        let n = attachment?.count ?? 0
-        let imageNote: String
-        if isScreen && n > 1 {
-            imageNote = "\(n) screenshots are attached, in the order they were taken within a few seconds. Treat them as ONE view of the same thing (often the same code scrolled, or related screens): combine them and don't repeat yourself.\n"
-        } else if attachment != nil && !isScreen && refinement != "clipboard" {
-            imageNote = "An image is attached: it's what was on screen or copied, so use it.\n"
-        } else { imageNote = "" }
-        let promptText = "\(contextBlock)\(imageNote)Question to answer: \"\(question)\"\nInstruction: \(refinementInstruction(refinement))\nSubject: \(currentSubject). Length: \(answerLength).\nReturn valid JSON with sayThis, keyPoints, likelyFollowUp, code, language."
+        let promptText = buildPrompt(question: question, context: context, refinement: refinement, attachment: attachment)
 
         var generationConfig: [String: Any] = [
             "maxOutputTokens": Self.isLong(refinement) ? 8192 : 2048,   // long code must not be cut off
@@ -397,6 +477,11 @@ public class TeachingBrain {
         }
         // Skip any "thought" parts; take the answer text
         let rawText = parts.filter { ($0["thought"] as? Bool) != true }.compactMap { $0["text"] as? String }.joined()
+        return try parseAnswer(rawText, refinement: refinement, provider: "Gemini")
+    }
+
+    /// Turns the model's raw text (JSON, maybe fenced) into an AnswerModel. Shared by Gemini and Claude.
+    private func parseAnswer(_ rawText: String, refinement: String, provider: String) throws -> AnswerModel {
         let cleaned = rawText
             .replacingOccurrences(of: "^```(json)?\\s*", with: "", options: .regularExpression)
             .replacingOccurrences(of: "\\s*```\\s*$", with: "", options: .regularExpression)
@@ -406,7 +491,7 @@ public class TeachingBrain {
             let say = Self.humanize(obj["sayThis"] as? String ?? "")
             let points = (obj["keyPoints"] as? [String] ?? []).map(Self.humanize)
             let followUp = obj["likelyFollowUp"] as? String ?? ""
-            guard !say.isEmpty else { throw NSError(domain: "GeminiAPI", code: 4) }
+            guard !say.isEmpty else { throw NSError(domain: "\(provider)API", code: 4) }
             // Strip markdown fences if the model added them anyway
             let code = (obj["code"] as? String ?? "")
                 .replacingOccurrences(of: "^\\s*```[A-Za-z0-9#+-]*\\s*\\n", with: "", options: .regularExpression)
@@ -420,10 +505,83 @@ public class TeachingBrain {
             return AnswerModel(sayThis: say, keyPoints: points, likelyFollowUp: followUp, code: code, codeLanguage: language)
         }
         guard !cleaned.isEmpty else {
-            lock.withLock { _lastError = "Gemini returned an empty answer" }
-            throw NSError(domain: "GeminiAPI", code: 4)
+            lock.withLock { _lastError = "\(provider) returned an empty answer" }
+            throw NSError(domain: "\(provider)API", code: 4)
         }
         return AnswerModel(sayThis: cleaned, keyPoints: [], likelyFollowUp: "")
+    }
+
+    // ── Claude (Anthropic Messages API) ──
+    // FEATURE: Claude as an AI provider. There is no official Swift SDK, so this is a plain HTTPS call
+    //          to POST /v1/messages. Screenshots go as base64 image blocks, so screen reading works.
+    // NOTE: Claude 5.5 models always think before answering; effort "low" keeps that short for live use.
+    private func askClaude(question: String, context: String, refinement: String, attachment: Attachment?) async -> (AnswerModel, String)? {
+        do {
+            let a = try await callClaudeStructured(question: question, context: context, refinement: refinement, attachment: attachment)
+            return (a, claudeModel)
+        } catch { return nil }
+    }
+
+    private func callClaudeStructured(question: String, context: String, refinement: String,
+                                      attachment: Attachment?) async throws -> AnswerModel {
+        guard let url = URL(string: "https://api.anthropic.com/v1/messages") else { throw URLError(.badURL) }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = Self.isLong(refinement) ? 60 : 30
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(claudeAPIKey, forHTTPHeaderField: "x-api-key")
+        request.setValue(Self.anthropicVersion, forHTTPHeaderField: "anthropic-version")
+
+        var content: [[String: Any]] = []
+        if let a = attachment {
+            for d in [a.data] + a.extra {
+                content.append(["type": "image", "source": ["type": "base64", "media_type": d == a.data ? a.mimeType : "image/jpeg",
+                                                            "data": d.base64EncodedString()]])
+            }
+        }
+        content.append(["type": "text", "text": buildPrompt(question: question, context: context, refinement: refinement, attachment: attachment)])
+
+        let body: [String: Any] = [
+            "model": claudeModel,
+            // max_tokens also covers the (short) thinking, so leave headroom
+            "max_tokens": Self.isLong(refinement) ? 16000 : 6000,
+            "system": systemInstruction(),
+            "output_config": ["effort": "low"],
+            "messages": [["role": "user", "content": content]]
+        ]
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let data: Data, response: URLResponse
+        do { (data, response) = try await URLSession.shared.data(for: request) }
+        catch {
+            if (error as? URLError)?.code != .cancelled {
+                lock.withLock { _lastError = (error as? URLError)?.code == .timedOut ? "Claude timed out" : "No connection to Claude" }
+            }
+            throw error
+        }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        guard (200...299).contains(status) else {
+            let message = (json?["error"] as? [String: Any])?["message"] as? String ?? "HTTP \(status)"
+            lock.withLock {
+                _lastError = switch status {
+                case 401, 403: "Claude rejected the API key"
+                case 400 where message.lowercased().contains("credit"): "Claude account has no credits left"
+                case 404: "Claude model \(claudeModel) is not available"
+                case 429: "Claude rate limit reached, try again in a minute"
+                case 529: "Claude is overloaded right now"
+                default: "Claude error: \(message.prefix(80))"
+                }
+            }
+            throw NSError(domain: "ClaudeAPI", code: status, userInfo: [NSLocalizedDescriptionKey: message])
+        }
+        if json?["stop_reason"] as? String == "refusal" {
+            lock.withLock { _lastError = "Claude declined this request" }
+            throw NSError(domain: "ClaudeAPI", code: 5)
+        }
+        let blocks = json?["content"] as? [[String: Any]] ?? []
+        let text = blocks.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined()
+        return try parseAnswer(text, refinement: refinement, provider: "Claude")
     }
 
     // ── Smart Offline Structured Knowledge Engine ──

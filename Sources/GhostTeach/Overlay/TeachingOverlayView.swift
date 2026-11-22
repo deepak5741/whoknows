@@ -504,7 +504,7 @@ struct EmptyStateView: View {
                 if !vm.hasAPIKey {
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: "key").font(.system(size: 12)).foregroundColor(t.warn)
-                        Text("No Gemini key yet, so answers come from the small offline library. Add a key in Settings.")
+                        Text("No AI key yet, so answers come from the small offline library. Add a Gemini or Claude key in Settings.")
                             .font(.system(size: 12)).foregroundColor(t.text2).fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(10)
@@ -1083,51 +1083,93 @@ struct SettingsScreen: View {
         }
     }
 
-    @State private var revealKey = false
-
+    // FEATURE: pick the AI (Gemini / Claude / Auto) and keep a key for each.
+    // Auto sends every question to both and uses whichever answers first.
     private var aiKey: some View {
-        card("Gemini API key") {
+        VStack(alignment: .leading, spacing: 12) {
+            card("AI provider") {
+                Picker("", selection: $vm.provider) {
+                    ForEach(TeachingBrain.Provider.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden()
+                Text({
+                    switch vm.provider {
+                    case .gemini: "Every answer comes from Gemini."
+                    case .claude: "Every answer comes from Claude."
+                    case .auto: "Each question goes to both. The first good answer is used. Needs both keys to race; with one key it uses that one."
+                    }
+                }())
+                .font(.system(size: 11)).foregroundColor(t.text3).fixedSize(horizontal: false, vertical: true)
+            }
+            keyCard(title: "Gemini API key", connected: !vm.apiKeyDraft.isEmpty && vm.teachingBrain.hasGeminiKey,
+                    draft: $vm.apiKeyDraft, status: vm.apiKeyStatus, checking: vm.apiKeyChecking,
+                    paste: vm.pasteAPIKey, save: vm.saveAPIKey,
+                    hint: "Get a free key at aistudio.google.com/apikey")
+            keyCard(title: "Claude API key", connected: vm.teachingBrain.hasClaudeKey,
+                    draft: $vm.claudeKeyDraft, status: vm.claudeKeyStatus, checking: vm.claudeKeyChecking,
+                    paste: vm.pasteClaudeKey, save: vm.saveClaudeKey,
+                    hint: "Paid, billed per use. Create a key at console.anthropic.com") {
+                HStack {
+                    Text("Claude model").font(.system(size: 12)).foregroundColor(t.text2)
+                    Spacer()
+                    Picker("", selection: $vm.claudeModel) {
+                        ForEach(TeachingBrain.claudeModels, id: \.self) { Text($0.replacingOccurrences(of: "claude-", with: "")).tag($0) }
+                    }
+                    .labelsHidden().frame(width: 150)
+                }
+            }
+            if let m = vm.aiModelName {
+                Text("Last answer from \(m)").font(.system(size: 11)).foregroundColor(t.text3)
+            }
+        }
+    }
+
+    @State private var revealGeminiKey = false
+    @State private var revealClaudeKey = false
+
+    private func keyCard<Extra: View>(title: String, connected: Bool, draft: Binding<String>, status: String?,
+                                      checking: Bool, paste: @escaping () -> Void, save: @escaping () -> Void,
+                                      hint: String, @ViewBuilder extra: () -> Extra = { EmptyView() }) -> some View {
+        let isClaude = title.hasPrefix("Claude")
+        let reveal = isClaude ? $revealClaudeKey : $revealGeminiKey
+        return card(title) {
             HStack(spacing: 6) {
-                Circle().fill(vm.hasAPIKey ? t.live : t.warn).frame(width: 7, height: 7)
-                Text(vm.hasAPIKey ? "Connected" + (vm.aiModelName.map { " — answers from \($0)" } ?? "") : "Not set — using offline answers")
-                    .font(.system(size: 12)).foregroundColor(t.text2)
+                Circle().fill(connected ? t.live : t.warn).frame(width: 7, height: 7)
+                Text(connected ? "Key set" : "Not set").font(.system(size: 12)).foregroundColor(t.text2)
             }
             HStack(spacing: 6) {
                 Group {
-                    if revealKey {
-                        TextField("Paste your key", text: $vm.apiKeyDraft)
-                    } else {
-                        SecureField("Paste your key", text: $vm.apiKeyDraft)
-                    }
+                    if reveal.wrappedValue { TextField("Paste your key", text: draft) }
+                    else { SecureField("Paste your key", text: draft) }
                 }
                 .textFieldStyle(.plain)
                 .font(.system(size: 13, design: .monospaced))
-                .onSubmit { vm.saveAPIKey() }
-                .accessibilityLabel("Gemini API key")
-                Button { revealKey.toggle() } label: {
-                    Image(systemName: revealKey ? "eye.slash" : "eye").font(.system(size: 11)).foregroundColor(t.text3)
+                .onSubmit { save() }
+                .accessibilityLabel(title)
+                Button { reveal.wrappedValue.toggle() } label: {
+                    Image(systemName: reveal.wrappedValue ? "eye.slash" : "eye").font(.system(size: 11)).foregroundColor(t.text3)
                 }
                 .buttonStyle(.plain)
-                .help(revealKey ? "Hide key" : "Show key")
+                .help(reveal.wrappedValue ? "Hide key" : "Show key")
             }
             .padding(.horizontal, 10)
             .frame(height: 32)
             .background(RoundedRectangle(cornerRadius: 8).fill(t.input))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(t.border, lineWidth: 1))
             HStack(spacing: 8) {
-                Button { vm.pasteAPIKey() } label: { Label("Paste from clipboard", systemImage: "doc.on.clipboard") }
+                Button { paste() } label: { Label("Paste from clipboard", systemImage: "doc.on.clipboard") }
                     .buttonStyle(SecondaryButtonStyle())
-                Button("Save") { vm.saveAPIKey() }.buttonStyle(SecondaryButtonStyle())
-                if vm.apiKeyChecking {
+                Button("Save") { save() }.buttonStyle(SecondaryButtonStyle())
+                if checking {
                     ProgressView().controlSize(.small)
-                } else if let status = vm.apiKeyStatus {
+                } else if let status {
                     Text(status).font(.system(size: 11.5))
                         .foregroundColor(status == "Saved and verified" ? t.live : t.warn)
                         .lineLimit(2)
                 }
             }
-            Text("Get a free key at aistudio.google.com/apikey")
-                .font(.system(size: 11)).foregroundColor(t.text3)
+            extra()
+            Text(hint).font(.system(size: 11)).foregroundColor(t.text3)
         }
     }
 

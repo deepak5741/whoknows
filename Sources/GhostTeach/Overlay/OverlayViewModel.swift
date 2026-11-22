@@ -122,6 +122,14 @@ public class OverlayViewModel: ObservableObject {
         }
     }
     @Published public var apiKeyDraft: String = ""
+    @Published public var claudeKeyDraft: String = ""
+    // FEATURE: Gemini / Claude / Auto choice (see TeachingBrain.Provider). Mirrors the brain's saved value.
+    @Published public var provider: TeachingBrain.Provider = .auto {
+        didSet { teachingBrain.provider = provider }
+    }
+    @Published public var claudeModel: String = "claude-sonnet-5-5" {
+        didSet { teachingBrain.claudeModel = claudeModel }
+    }
     /// Compact = small control bar + drop-down glass panel; Full = card layout with sidebar
     @Published public var isCompactStyle: Bool = true {
         didSet { UserDefaults.standard.set(isCompactStyle, forKey: "wk.compactStyle") }
@@ -154,12 +162,15 @@ public class OverlayViewModel: ObservableObject {
         teachingBrain.answerLength = answerLength
         teachingBrain.currentSubject = subject
         apiKeyDraft = teachingBrain.geminiAPIKey
+        claudeKeyDraft = teachingBrain.claudeAPIKey
+        provider = teachingBrain.provider
+        claudeModel = teachingBrain.claudeModel
         setupDualPipelines()
     }
 
     // MARK: - Derived
 
-    public var hasAPIKey: Bool { !teachingBrain.geminiAPIKey.isEmpty }
+    public var hasAPIKey: Bool { teachingBrain.hasAnyKey }
 
     public var selectedEntry: QAEntry? {
         guard qaHistory.indices.contains(selectedIndex) else { return nil }
@@ -639,6 +650,31 @@ public class OverlayViewModel: ObservableObject {
             let problem = await teachingBrain.validateKey(key)
             apiKeyChecking = false
             apiKeyStatus = problem ?? "Saved and verified"
+        }
+    }
+
+    // ── Claude key (same flow as the Gemini key) ──
+    @Published public var claudeKeyStatus: String? = nil
+    @Published public var claudeKeyChecking = false
+
+    public func pasteClaudeKey() {
+        guard let s = NSPasteboard.general.string(forType: .string) else { claudeKeyStatus = "Clipboard is empty"; return }
+        claudeKeyDraft = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        saveClaudeKey()
+    }
+
+    public func saveClaudeKey() {
+        let key = claudeKeyDraft.replacingOccurrences(of: "\\s", with: "", options: .regularExpression)
+        claudeKeyDraft = key
+        teachingBrain.saveClaudeKey(key)
+        objectWillChange.send()
+        guard !key.isEmpty else { claudeKeyStatus = "Key removed"; return }
+        claudeKeyChecking = true
+        claudeKeyStatus = nil
+        Task {
+            let problem = await teachingBrain.validateClaudeKey(key)
+            claudeKeyChecking = false
+            claudeKeyStatus = problem ?? "Saved and verified"
         }
     }
 
